@@ -3,12 +3,15 @@
 sle4442_manager.py
 SLE4442 Manager (GUI + CLI)
 Supports: read memory, write memory, read protection memory, read security memory,
-unlock with PSC (3-byte PIN), change PIN, hexdump/base64 views, import/export .hex files.
+unlock with PSC (3-byte PIN), change PIN, hexdump/base64 views, import/export .hex files,
+interactive byte-by-byte grid editing, configurable grid columns (8/16/32),
+and an optional Windows XP theme.
 
 Author: Lorenzo Di Fuccia
 Requirements: pyscard, PyQt5 (optional for GUI)
 """
 
+import os
 import sys
 import argparse
 import base64
@@ -21,10 +24,10 @@ from smartcard.scard import *
 # GUI (optional)
 try:
     from PyQt5 import QtWidgets, QtGui, QtCore
+    os.environ["QT_LOGGING_RULES"] = "qt.qpa.wayland*=false"
     HAS_QT = True
 except Exception:
     HAS_QT = False
-
 
 
 # ACS APDUs
@@ -44,13 +47,17 @@ OMNIKEY_CHANGE_PIN_APDU = [0xFF, 0x21, 0x00, 0x00, 0x06] # + 3 bytes old PSC + 3
 OMNIKEY_READ_PROT_APDU = [0xFF, 0xB0, 0x01, 0x00, 0x04]  # READ BINARY at 0x0100
 OMNIKEY_READ_SEC_APDU  = [0xFF, 0xB0, 0x01, 0x04, 0x04]  # READ BINARY at 0x0104
 
-
 # Card constants
 MAIN_MEM_SIZE = 256            # main EEPROM bytes
 PROT_BITS = 32                 # first 32 bytes have protection bits
 PSC_LENGTH = 3                 # 3-byte programmable security code
 DEFAULT_WRITE_CHUNK_SIZE = 16  # default chunk size for write operations (bytes)
-
+DEFAULT_READ_CHUNK_SIZE = 32   # default chunk size for read operations (bytes)
+                                # Le is a single APDU byte (max 255): requesting
+                                # MAIN_MEM_SIZE (256) in one shot overflows it, and
+                                # some readers cap the response per-transaction
+                                # regardless of Le. read() loops in chunks to work
+                                # around both issues.
 
 # Custom exceptions
 class INSNotSupportedError(RuntimeError):
@@ -72,7 +79,6 @@ class WrongPINError(RuntimeError):
     """Raised when reader returns 63 Cx - Wrong PIN with retries remaining"""
     pass
 
-
 # Utility helpers
 def hexdump(data: bytes, width=16):
     """Create hex dump with ASCII representation"""
@@ -89,16 +95,20 @@ def format_apdu(apdu):
     """Format APDU as hex string"""
     return ' '.join(f"{b:02X}" for b in apdu)
 
-
 # Card interface class
 class SLE4442Interface:
-    def __init__(self, log_callback=None, write_chunk_size=DEFAULT_WRITE_CHUNK_SIZE):
+    def __init__(self, log_callback=None, write_chunk_size=DEFAULT_WRITE_CHUNK_SIZE,
+                 read_chunk_size=DEFAULT_READ_CHUNK_SIZE):
         """Initialize SLE4442 interface
 
         Args:
             log_callback: Optional callback function for logging
             write_chunk_size: Size of chunks for write operations (default: 16 bytes)
                              Some readers may support larger values for better performance
+            read_chunk_size: Size of chunks for read operations (default: 32 bytes)
+                             Le is a single APDU byte (max 255), and some readers cap
+                             the response per-transaction regardless of Le, so reads
+                             are looped in chunks of this size.
         """
         self.hcontext = None
         self.hcard = None
@@ -108,6 +118,7 @@ class SLE4442Interface:
         self.log_apdus = False
         self.is_omnikey = False  # Track if reader is OMNIKEY
         self.write_chunk_size = write_chunk_size  # Configurable write chunk size
+        self.read_chunk_size = read_chunk_size    # Configurable read chunk size
 
     def establish(self):
         """Establish PC/SC context"""
@@ -267,13 +278,50 @@ class SLE4442Interface:
 
     # High-level operations
     def read(self, addr=0, length=MAIN_MEM_SIZE):
-        """Read data from card memory"""
+        """Read data from card memory (chunked)
+
+        Le is a single APDU byte, so it can never exceed 255 - requesting
+        MAIN_MEM_SIZE (256) in a single transaction overflows it. On top of
+        that, some readers return more bytes than requested (e.g. they append
+        the 4 protection-memory bytes after the data). Reads are therefore
+        issued in chunks (self.read_chunk_size) and anything beyond the
+        requested length is discarded, since it is not main memory content.
+        If a reader returns fewer bytes than requested, the next chunk
+        resumes from the first missing address. The result is always exactly
+        `length` bytes long.
+        """
         if length <= 0:
             return b''
 
-        apdu = READ_APDU + [addr, length]
-        resp = self.transmit(apdu)
-        return self._check_response(resp, "Read")
+        if addr < 0 or addr + length > MAIN_MEM_SIZE:
+            raise ValueError(f"Read would exceed memory size")
+
+        data = bytearray()
+        current_addr = addr
+        remaining = length
+
+        while remaining > 0:
+            # Le must fit in a single byte (max 255)
+            le = min(remaining, self.read_chunk_size, 0xFF)
+
+            apdu = READ_APDU + [current_addr, le]
+            resp = self.transmit(apdu)
+            chunk = self._check_response(resp, f"Read at address {current_addr:02X}")
+
+            if not chunk:
+                raise RuntimeError(
+                    f"Read at address {current_addr:02X} returned no data "
+                    f"(expected up to {le} bytes)"
+                )
+
+            # Extra trailing bytes are not main memory: drop them
+            chunk = chunk[:le]
+
+            data.extend(chunk)
+            current_addr += len(chunk)
+            remaining -= len(chunk)
+
+        return bytes(data)
 
     def write(self, addr, data):
         """Write data to card memory (with reader-specific APDU support)"""
@@ -302,7 +350,7 @@ class SLE4442Interface:
         bytes_written = 0
 
         for i in range(0, len(data), self.write_chunk_size):
-            chunk = data[i:i+self.write_chunk_size]
+            chunk = data[i:i + self.write_chunk_size]
             current_addr = addr + i
 
             apdu = write_apdu_base + [current_addr, len(chunk)] + list(chunk)
@@ -312,7 +360,8 @@ class SLE4442Interface:
             bytes_written += len(chunk)
 
         if self.log_callback:
-            self.log_callback(f"Wrote {bytes_written} bytes in {(len(data) + self.write_chunk_size - 1) // self.write_chunk_size} chunks")
+            self.log_callback(
+                f"Wrote {bytes_written} bytes in {(len(data) + self.write_chunk_size - 1) // self.write_chunk_size} chunks")
 
         return bytes_written
 
@@ -374,7 +423,7 @@ class SLE4442Interface:
             ValueError: If address is outside protected range (0-31)
         """
         if address < 0 or address >= PROT_BITS:
-            raise ValueError(f"Address {address} is outside protected range (0-{PROT_BITS-1})")
+            raise ValueError(f"Address {address} is outside protected range (0-{PROT_BITS - 1})")
 
         prot = self.read_protection_bits()
 
@@ -404,7 +453,7 @@ class SLE4442Interface:
 
         apdu = UNLOCK_APDU + list(pin_bytes)
         resp = self.transmit(apdu)
-        
+
         if len(resp) < 2:
             raise RuntimeError("Invalid unlock response")
 
@@ -525,7 +574,6 @@ class SLE4442Interface:
             'write_apdu': format_apdu(OMNIKEY_WRITE_APDU) if self.is_omnikey else format_apdu(WRITE_APDU)
         }
 
-
 # CLI Implementation
 class CLIManager:
     """Command-line interface manager for SLE4442"""
@@ -618,7 +666,6 @@ class CLIManager:
         # Read input data
         if args.input == '-':
             # Read from stdin
-            import sys
             hex_data = sys.stdin.read().strip()
         else:
             # Read from file
@@ -860,44 +907,408 @@ Examples:
 
     return parser
 
+# Default theme: native system look, only the action buttons are colored
+DEFAULT_QSS = """
+#MemoryPlaceholder { color: gray; font-size: 14px; }
+#GridHeader { font-weight: bold; }
+#WriteButton:enabled { background-color: #ff9800; color: white; font-weight: bold; }
+#SaveButton:enabled { background-color: #4CAF50; color: white; font-weight: bold; }
+#SendButton { background-color: #4CAF50; color: white; font-weight: bold; padding: 5px 15px; }
+"""
+
+# Windows XP (Luna) theme
+XP_COLORS = {
+    "Window": "#ECE9D8", "WindowText": "#000000",
+    "Base": "#FFFFFF", "AlternateBase": "#F5F3EA", "Text": "#000000",
+    "Button": "#ECE9D8", "ButtonText": "#000000", "BrightText": "#FFFFFF",
+    "ToolTipBase": "#FFFFE1", "ToolTipText": "#000000",
+    "Highlight": "#316AC5", "HighlightedText": "#FFFFFF",
+    "Link": "#0046D5", "PlaceholderText": "#808080",
+}
+
+XP_QSS = """
+/* Beige background and black text on every widget, isolating the app from the system theme */
+QWidget {
+    background-color: #ECE9D8;
+    color: #000000;
+    font-family: "Tahoma", "Segoe UI", sans-serif;
+    font-size: 8pt;
+}
+QLabel { background: transparent; }
+QToolTip { background-color: #FFFFE1; color: #000000; border: 1px solid #000000; }
+
+/* ---------- Frameless window ---------- */
+/* Transparent: the rounded corners are drawn by the wrapper */
+QMainWindow { background: transparent; }
+
+#MainWindowWrapper {
+    background-color: #ECE9D8;
+    border: 3px solid #0855DD;
+    border-top-left-radius: 9px;
+    border-top-right-radius: 9px;
+}
+#MainWindowWrapper[maximized="true"] { border-radius: 0px; }
+
+/* ---------- Title bar ---------- */
+#CustomTitleBar {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #0855DD, stop:0.08 #4FA3FF, stop:0.2 #1F78F5,
+        stop:0.55 #0A63EE, stop:0.88 #1B74FA, stop:1 #0855DD);
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+}
+#CustomTitleBar[maximized="true"] { border-radius: 0px; }
+
+#TitleLabel {
+    color: #FFFFFF;
+    font-weight: bold;
+    font-family: "Trebuchet MS", "Tahoma", sans-serif;
+    font-size: 10pt;
+}
+#TitleIcon { background: transparent; }
+
+#TitleButton, #CloseButton {
+    border: 1px solid #FFFFFF;
+    border-radius: 3px;
+    padding: 0px;
+    min-height: 0px;
+}
+#TitleButton {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #7FB2FF, stop:0.4 #3C7FF0, stop:1 #1C5AD6);
+}
+#TitleButton:hover {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #A9CCFF, stop:0.4 #5C9BFF, stop:1 #3A78EE);
+}
+#TitleButton:pressed { background: #1746A8; }
+#CloseButton {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #F0A088, stop:0.4 #E1573A, stop:1 #C2330F);
+}
+#CloseButton:hover {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #FFC0AC, stop:0.4 #F5775A, stop:1 #DD4A24);
+}
+#CloseButton:pressed { background: #9C2A0C; }
+
+/* ---------- Menu ---------- */
+QMenuBar {
+    background: #ECE9D8;
+    border-bottom: 1px solid #D0CCBA;
+    padding: 1px 2px;
+}
+QMenuBar::item { background: transparent; padding: 4px 8px; }
+QMenuBar::item:selected, QMenuBar::item:pressed { background: #316AC5; color: #FFFFFF; }
+
+QMenu { background-color: #FFFFFF; border: 1px solid #ACA899; padding: 2px; }
+QMenu::item { background-color: transparent; padding: 4px 24px; }
+QMenu::item:selected { background: #316AC5; color: #FFFFFF; }
+QMenu::item:disabled { background: transparent; color: #ACA899; }
+QMenu::separator { height: 1px; background: #D0CCBA; margin: 3px 2px; }
+
+/* ---------- Buttons ---------- */
+QPushButton {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #FFFFFF, stop:0.85 #F0EEE4, stop:1 #D8D3C4);
+    border: 1px solid #003C74;
+    border-radius: 3px;
+    padding: 3px 14px;
+    min-height: 18px;
+}
+QPushButton:hover { border: 2px solid #F3B13C; padding: 2px 13px; }
+QPushButton:default { border: 2px solid #98B8EA; padding: 2px 13px; }
+QPushButton:pressed {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #D5D1C4, stop:1 #EEECE2);
+    border: 1px solid #003C74;
+    padding: 3px 14px;
+}
+QPushButton:disabled {
+    background: #F5F4EA;
+    color: #A1A192;
+    border: 1px solid #C9C7BA;
+    padding: 3px 14px;
+}
+
+/* ---------- Text fields and data areas ---------- */
+QLineEdit, QPlainTextEdit, QTextEdit {
+    background-color: #FFFFFF;
+    border: 1px solid #7F9DB9;
+    padding: 2px;
+    selection-background-color: #316AC5;
+    selection-color: #FFFFFF;
+}
+QComboBox QAbstractItemView {
+    background-color: #FFFFFF;
+    border: 1px solid #7F9DB9;
+    selection-background-color: #316AC5;
+    selection-color: #FFFFFF;
+}
+
+/* ---------- Memory grid ---------- */
+#HexScroll, #MemoryPlaceholder { background-color: #FFFFFF; border: 1px solid #7F9DB9; }
+#HexGrid { background-color: #FFFFFF; }
+#MemoryPlaceholder { color: #808080; font-size: 14px; }
+#GridHeader { color: #0046D5; font-weight: bold; }
+#ByteCell { border: 1px solid #C5D3E2; padding: 2px 0px; }
+#ByteCell:hover { border-color: #F3B13C; }
+#ByteCell:focus { border-color: #316AC5; background-color: #EAF1FC; }
+
+/* ---------- Scrollbar ---------- */
+QScrollBar:vertical { background: #F3F1EA; width: 16px; border: none; }
+QScrollBar:horizontal { background: #F3F1EA; height: 16px; border: none; }
+QScrollBar::handle {
+    background: #C6D5FD;
+    border: 1px solid #98B0E8;
+    border-radius: 3px;
+    margin: 1px;
+}
+QScrollBar::handle:hover { background: #DAE5FF; }
+QScrollBar::handle:pressed { background: #A9BFF5; }
+QScrollBar::handle:vertical { min-height: 24px; }
+QScrollBar::handle:horizontal { min-width: 24px; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0px; height: 0px; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+"""
+
+
+def build_palette(colors):
+    """Build a complete QPalette, including the colors of disabled widgets."""
+    palette = QtGui.QPalette(QtGui.QColor(colors["Button"]), QtGui.QColor(colors["Window"]))
+    for role, color in colors.items():
+        palette.setColor(getattr(QtGui.QPalette, role), QtGui.QColor(color))
+    for role in ("WindowText", "Text", "ButtonText"):
+        palette.setColor(QtGui.QPalette.Disabled, getattr(QtGui.QPalette, role), QtGui.QColor("#7C818E"))
+    return palette
+
+
+def apply_style(app, style_name, palette, qss, font):
+    """Apply style, palette, font and stylesheet to the whole application."""
+    app.setStyleSheet("")
+    app.setStyle(style_name)
+    app.setPalette(palette)
+    app.setFont(font)
+    app.setStyleSheet(qss)
 
 # PyQt GUI
-if __name__ == "__main__":
-    parser = build_cli_parser()
-    args = parser.parse_args()
+if HAS_QT:
+    class ByteCell(QtWidgets.QLineEdit):
+        """A single editable/clickable byte cell in the memory grid."""
+        clicked = QtCore.pyqtSignal(int)
 
-    # If a command is specified, run CLI mode
-    if args.command:
-        sys.exit(run_cli_with_args(args))
+        UNCHANGED_STYLE = ""
+        MODIFIED_STYLE = "background-color: #FFE082; color: #000000; border-color: #F3B13C; font-weight: bold;"
 
-    # Otherwise, try to launch GUI
-    if args.nogui or not HAS_QT:
-        if not HAS_QT and not args.nogui:
-            print("PyQt5 not available. Use CLI commands or install PyQt5 for GUI.")
-            print("\nTry: python sle4442_manager.py --help")
-        else:
-            print("Use CLI commands. Try: python sle4442_manager.py --help")
-        sys.exit(0)
+        def __init__(self, addr, parent=None):
+            super().__init__(parent)
+            self.addr = addr
+            self.setObjectName("ByteCell")
+            self.setMaxLength(2)
+            self.setAlignment(QtCore.Qt.AlignCenter)
+            self.setFont(QtGui.QFont("Courier", 10))
+            self.setFixedWidth(30)
+            self.setValidator(QtGui.QRegExpValidator(QtCore.QRegExp("[0-9A-Fa-f]{0,2}")))
+            self.setReadOnly(True)
+            self.setStyleSheet(self.UNCHANGED_STYLE)
+            self.setToolTip(f"Address 0x{addr:02X}")
 
-    # GUI application
+        def mousePressEvent(self, event):
+            self.clicked.emit(self.addr)
+            super().mousePressEvent(event)
+
+
+    class TitleButton(QtWidgets.QPushButton):
+        """Title bar button with a custom-painted symbol."""
+
+        def __init__(self, kind, parent=None):
+            super().__init__(parent)
+            self.kind = kind
+            self.setObjectName("CloseButton" if kind == "close" else "TitleButton")
+            self.setFixedSize(21, 21)
+            self.setFocusPolicy(QtCore.Qt.NoFocus)
+
+        def set_kind(self, kind):
+            self.kind = kind
+            self.update()
+
+        def paintEvent(self, event):
+            super().paintEvent(event)
+            p = QtGui.QPainter(self)
+            p.setPen(QtGui.QPen(QtCore.Qt.white, 2))
+            if self.kind == "close":
+                p.setRenderHint(QtGui.QPainter.Antialiasing)
+                p.drawLine(6, 6, 15, 15)
+                p.drawLine(15, 6, 6, 15)
+            elif self.kind == "minimize":
+                p.drawLine(6, 15, 12, 15)
+            elif self.kind == "maximize":
+                p.drawRect(6, 6, 9, 9)
+            else:  # restore
+                p.setPen(QtGui.QPen(QtCore.Qt.white, 1))
+                p.drawRect(8, 5, 7, 7)
+                p.fillRect(5, 8, 8, 8, QtGui.QColor("#3C7FF0"))
+                p.drawRect(5, 8, 7, 7)
+
+
+    def create_app_icon():
+        """Draw the app icon: a smart card with a golden chip."""
+        pixmap = QtGui.QPixmap(64, 64)
+        pixmap.fill(QtCore.Qt.transparent)
+        p = QtGui.QPainter(pixmap)
+        p.setRenderHint(QtGui.QPainter.Antialiasing)
+        p.setPen(QtGui.QPen(QtGui.QColor("#FFFFFF"), 3))
+        p.setBrush(QtGui.QColor("#4F9BFF"))
+        p.drawRoundedRect(3, 11, 58, 42, 6, 6)
+        p.setPen(QtGui.QPen(QtGui.QColor("#9A6A00"), 2))
+        p.setBrush(QtGui.QColor("#FFD25A"))
+        p.drawRoundedRect(12, 22, 20, 18, 3, 3)
+        p.drawLine(12, 31, 32, 31)
+        p.drawLine(22, 22, 22, 40)
+        p.end()
+        return QtGui.QIcon(pixmap)
+
+
+    class CustomTitleBar(QtWidgets.QWidget):
+        """Custom Windows XP style title bar."""
+
+        def __init__(self, parent):
+            super().__init__(parent)
+            self.setObjectName("CustomTitleBar")
+            self.setFixedHeight(29)
+
+            # Force the stylesheet background to be painted
+            self.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+
+            layout = QtWidgets.QHBoxLayout(self)
+            layout.setContentsMargins(6, 0, 4, 0)
+            layout.setSpacing(2)
+
+            icon_label = QtWidgets.QLabel()
+            icon_label.setObjectName("TitleIcon")
+            icon_label.setPixmap(create_app_icon().pixmap(18, 18))
+
+            self.title_label = QtWidgets.QLabel("SLE4442 Manager")
+            self.title_label.setObjectName("TitleLabel")
+            shadow = QtWidgets.QGraphicsDropShadowEffect(self)
+            shadow.setOffset(1, 1)
+            shadow.setBlurRadius(2)
+            shadow.setColor(QtGui.QColor("#0A1F6B"))
+            self.title_label.setGraphicsEffect(shadow)
+
+            self.btn_minimize = TitleButton("minimize")
+            self.btn_minimize.clicked.connect(lambda: self.window().showMinimized())
+            self.btn_maximize = TitleButton("maximize")
+            self.btn_maximize.clicked.connect(self.toggle_maximize)
+            self.btn_close = TitleButton("close")
+            self.btn_close.clicked.connect(lambda: self.window().close())
+
+            layout.addWidget(icon_label)
+            layout.addSpacing(3)
+            layout.addWidget(self.title_label)
+            layout.addStretch()
+            layout.addWidget(self.btn_minimize)
+            layout.addWidget(self.btn_maximize)
+            layout.addWidget(self.btn_close)
+
+            self._press_pos = None
+            self._drag_offset = None
+
+        def toggle_maximize(self):
+            if self.window().isMaximized():
+                self.window().showNormal()
+            else:
+                self.window().showMaximized()
+
+        def mousePressEvent(self, event):
+            if event.button() == QtCore.Qt.LeftButton:
+                self._press_pos = event.globalPos()
+                self._drag_offset = None
+                event.accept()
+
+        def mouseMoveEvent(self, event):
+            if not event.buttons() & QtCore.Qt.LeftButton:
+                return
+            win = self.window()
+
+            if self._press_pos is not None:
+                distance = (event.globalPos() - self._press_pos).manhattanLength()
+                if distance < QtWidgets.QApplication.startDragDistance():
+                    return
+                press_pos, self._press_pos = self._press_pos, None
+
+                # On Wayland a window cannot reposition itself with move():
+                # dragging must be delegated to the window manager
+                if win.windowHandle().startSystemMove():
+                    return
+                self._drag_offset = press_pos - win.frameGeometry().topLeft()
+
+            if self._drag_offset is not None:
+                if win.isMaximized():
+                    win.showNormal()
+                    self._drag_offset = QtCore.QPoint(win.width() // 2, event.pos().y())
+                win.move(event.globalPos() - self._drag_offset)
+
+        def mouseReleaseEvent(self, event):
+            self._press_pos = None
+            self._drag_offset = None
+
+        def mouseDoubleClickEvent(self, event):
+            if event.button() == QtCore.Qt.LeftButton:
+                self._press_pos = None
+                self.toggle_maximize()
+                event.accept()
+
+
     class MainWindow(QtWidgets.QMainWindow):
         def __init__(self):
             super().__init__()
             self.setWindowTitle("SLE4442 Manager")
-            self.resize(1000, 700)
+            self.setWindowIcon(create_app_icon())
+            self.resize(1000, 800)
+
+            # System look, restored when switching back to the default theme
+            self._default_font = QtWidgets.QApplication.font()
+            self._default_palette = QtWidgets.QApplication.palette()
+            self._default_style_name = QtWidgets.QApplication.style().objectName()
+
+            # The wrapper widget contains the whole app
+            self.wrapper = QtWidgets.QWidget()
+            self.wrapper.setObjectName("MainWindowWrapper")
+            self.setCentralWidget(self.wrapper)
+
+            # Main wrapper layout
+            wrapper_layout = QtWidgets.QVBoxLayout(self.wrapper)
+            self.wrapper_layout = wrapper_layout
+            wrapper_layout.setContentsMargins(0, 0, 0, 0)
+            wrapper_layout.setSpacing(0)
+
+            # 1. Custom XP title bar
+            self.title_bar = CustomTitleBar(self)
+            wrapper_layout.addWidget(self.title_bar)
+
+            # 2. Menu bar, placed manually below the title bar
+            self.custom_menubar = QtWidgets.QMenuBar()
+            wrapper_layout.addWidget(self.custom_menubar)
+
+            # 3. Application container
+            w = QtWidgets.QWidget()
+            wrapper_layout.addWidget(w, 1)
+            v = QtWidgets.QVBoxLayout(w)
 
             self.intf = SLE4442Interface(log_callback=self.log)
             self.intf.establish()
             self.current_reader = None
-            self.loaded_data = None  # Store imported data
+            self.current_theme = None
+            self.loaded_data = None
 
-            # Create menu bar
+            self.original_data = None
+            self.modified = set()
+            self.card_unlocked = False
+            self.grid_mode = None
+            self.byte_cells = []
+
             self.create_menus()
-
-            # Layout
-            w = QtWidgets.QWidget()
-            self.setCentralWidget(w)
-            v = QtWidgets.QVBoxLayout(w)
 
             # Top controls
             top = QtWidgets.QHBoxLayout()
@@ -908,12 +1319,12 @@ if __name__ == "__main__":
 
             self.import_btn = QtWidgets.QPushButton("Import .hex")
             self.write_btn = QtWidgets.QPushButton("Write to Card")
+            self.write_btn.setObjectName("WriteButton")
             self.write_btn.setEnabled(False)
 
-            # Style buttons
-            self.write_btn.setStyleSheet(
-                "QPushButton:enabled { background-color: #ff9800; color: white; font-weight: bold; }"
-            )
+            self.save_btn = QtWidgets.QPushButton("Save")
+            self.save_btn.setObjectName("SaveButton")
+            self.save_btn.setEnabled(False)
 
             top.addWidget(self.read_btn)
             top.addWidget(self.unlock_btn)
@@ -922,16 +1333,47 @@ if __name__ == "__main__":
             top.addWidget(separator)
             top.addWidget(self.import_btn)
             top.addWidget(self.write_btn)
+            separator2 = QtWidgets.QLabel(" | ")
+            top.addWidget(separator2)
+            top.addWidget(self.save_btn)
             top.addStretch()
             v.addLayout(top)
 
-            # Main memory view
-            mem_label = QtWidgets.QLabel("Main Memory (256 bytes):")
-            v.addWidget(mem_label)
-            self.hex_view = QtWidgets.QPlainTextEdit()
-            self.hex_view.setFont(QtGui.QFont("Courier", 10))
-            self.hex_view.setReadOnly(True)
-            v.addWidget(self.hex_view, 2)
+            # --- Memory header and column selector (always visible) ---
+            header_lay = QtWidgets.QHBoxLayout()
+            mem_label = QtWidgets.QLabel("Main Memory (256 bytes) — click a byte to edit it (unlock required):")
+
+            self.col_combo = QtWidgets.QComboBox()
+            self.col_combo.addItems(["8 columns", "16 columns", "32 columns"])
+            self.col_combo.setCurrentIndex(1)  # Default: 16 columns
+            self.col_combo.currentIndexChanged.connect(self.rebuild_grid)
+
+            header_lay.addWidget(mem_label)
+            header_lay.addStretch()
+            header_lay.addWidget(QtWidgets.QLabel("Columns:"))
+            header_lay.addWidget(self.col_combo)
+            v.addLayout(header_lay)
+
+            # --- Hex grid, managed by a QStackedWidget ---
+            self.mem_stack = QtWidgets.QStackedWidget()
+
+            # Page 0: placeholder (no data loaded)
+            self.placeholder_lbl = QtWidgets.QLabel("No data loaded.\nClick 'Read All' or 'Import .hex' to view memory.")
+            self.placeholder_lbl.setAlignment(QtCore.Qt.AlignCenter)
+            self.placeholder_lbl.setObjectName("MemoryPlaceholder")
+            self.mem_stack.addWidget(self.placeholder_lbl)
+
+            # Page 1: the actual grid
+            self.hex_scroll = QtWidgets.QScrollArea()
+            self.hex_scroll.setObjectName("HexScroll")
+            self.hex_scroll.setWidgetResizable(True)
+            self.hex_grid_widget, self.byte_cells = self.build_hex_grid(16)
+            self.hex_scroll.setWidget(self.hex_grid_widget)
+            self.mem_stack.addWidget(self.hex_scroll)
+
+            # Add the stack to the main layout, starting from the empty page (0)
+            v.addWidget(self.mem_stack, 2)
+            self.mem_stack.setCurrentIndex(0)
 
             # Log view
             log_label = QtWidgets.QLabel("Log:")
@@ -942,10 +1384,15 @@ if __name__ == "__main__":
             self.log_view.setMaximumHeight(150)
             v.addWidget(self.log_view, 1)
 
-            # Bottom status
+            # Bottom status with SizeGrip for resizing
             bottom = QtWidgets.QHBoxLayout()
             self.status_label = QtWidgets.QLabel("Disconnected")
             bottom.addWidget(self.status_label)
+            bottom.addStretch()
+
+            self.size_grip = QtWidgets.QSizeGrip(self)
+            bottom.addWidget(self.size_grip, 0, QtCore.Qt.AlignBottom | QtCore.Qt.AlignRight)
+
             v.addLayout(bottom)
 
             # Connect signals
@@ -954,16 +1401,286 @@ if __name__ == "__main__":
             self.write_btn.clicked.connect(self.do_write_to_card)
             self.export_btn.clicked.connect(self.do_export_hex)
             self.unlock_btn.clicked.connect(self.do_unlock)
+            self.save_btn.clicked.connect(self.do_save_bytes)
 
             # Initialize
             self.log("Application started")
             self.log("⚠️ WARNING: Write operations can permanently modify card data!")
 
+            # Set the initial theme
+            self._configure_theme("default")
+
             # Check for readers at startup
             QtCore.QTimer.singleShot(100, self.check_readers_at_startup)
 
+        # ---------------------------------------------------------------
+        # Grid & Column Management
+        # ---------------------------------------------------------------
+        def build_hex_grid(self, cols=16):
+            container = QtWidgets.QWidget()
+            container.setObjectName("HexGrid")
+            grid = QtWidgets.QGridLayout(container)
+            grid.setSpacing(2)
+
+            grid.addWidget(QtWidgets.QLabel(""), 0, 0)
+            for col in range(cols):
+                lbl = QtWidgets.QLabel(f"{col:X}")
+                lbl.setAlignment(QtCore.Qt.AlignCenter)
+                lbl.setObjectName("GridHeader")
+                grid.addWidget(lbl, 0, col + 1)
+
+            cells = []
+            rows = MAIN_MEM_SIZE // cols
+            if MAIN_MEM_SIZE % cols != 0:
+                rows += 1
+
+            for row in range(rows):
+                addr_lbl = QtWidgets.QLabel(f"{row * cols:02X}")
+                addr_lbl.setObjectName("GridHeader")
+                grid.addWidget(addr_lbl, row + 1, 0)
+
+                for col in range(cols):
+                    addr = row * cols + col
+                    if addr >= MAIN_MEM_SIZE:
+                        break
+                    cell = ByteCell(addr)
+                    cell.clicked.connect(self.on_byte_clicked)
+                    cell.editingFinished.connect(lambda a=addr: self.on_byte_edited(a))
+                    grid.addWidget(cell, row + 1, col + 1)
+                    cells.append(cell)
+
+            grid.setRowStretch(rows + 1, 1)
+            grid.setColumnStretch(cols + 1, 1)
+            return container, cells
+
+        def rebuild_grid(self):
+            cols_text = self.col_combo.currentText()
+            cols = int(cols_text.split()[0])
+
+            current_texts = {cell.addr: cell.text() for cell in self.byte_cells}
+
+            self.hex_grid_widget, self.byte_cells = self.build_hex_grid(cols)
+            self.hex_scroll.setWidget(self.hex_grid_widget)
+
+            for cell in self.byte_cells:
+                addr = cell.addr
+                if addr in current_texts:
+                    cell.blockSignals(True)
+                    cell.setText(current_texts[addr])
+                    cell.blockSignals(False)
+
+                if self.grid_mode == "card" and self.card_unlocked:
+                    cell.setReadOnly(False)
+                else:
+                    cell.setReadOnly(True)
+
+                if addr in self.modified:
+                    cell.setStyleSheet(ByteCell.MODIFIED_STYLE)
+                else:
+                    cell.setStyleSheet(ByteCell.UNCHANGED_STYLE)
+
+        def load_data_into_grid(self, data, editable_source=True):
+            if len(data) != len(self.byte_cells):
+                self.log(
+                    f"⚠️ Expected {len(self.byte_cells)} bytes, got {len(data)} "
+                    f"from the reader - truncating/padding to fit the grid"
+                )
+                if len(data) > len(self.byte_cells):
+                    data = data[:len(self.byte_cells)]
+                else:
+                    data = bytes(data) + b'\x00' * (len(self.byte_cells) - len(data))
+
+            for addr, b in enumerate(data):
+                cell = self.byte_cells[addr]
+                cell.blockSignals(True)
+                cell.setText(f"{b:02X}")
+                cell.blockSignals(False)
+                cell.setStyleSheet(ByteCell.UNCHANGED_STYLE)
+                cell.setReadOnly(True)
+
+            self.modified.clear()
+            self.save_btn.setEnabled(False)
+
+            if editable_source:
+                self.original_data = bytearray(data)
+                self.grid_mode = "card"
+                if self.card_unlocked:
+                    for cell in self.byte_cells:
+                        cell.setReadOnly(False)
+            else:
+                self.original_data = None
+                self.grid_mode = "preview"
+
+            # Switch to the grid page now that data is loaded
+            self.mem_stack.setCurrentIndex(1)
+
+        def on_byte_clicked(self, addr):
+            if self.grid_mode != "card" or self.original_data is None:
+                QtWidgets.QMessageBox.information(
+                    self, "Read-Only Preview",
+                    "This is a read-only preview.\n\n"
+                    "Press 'Read All' to load the card's actual memory and "
+                    "enable byte-by-byte editing."
+                )
+                return
+
+            if not self.intf.hcard:
+                QtWidgets.QMessageBox.warning(
+                    self, "Not Connected",
+                    "Please select a reader from the Readers menu first."
+                )
+                return
+
+            if not self.card_unlocked:
+                self.unlock_for_editing(focus_addr=addr)
+                return
+
+            cell = self.byte_cells[addr]
+            cell.setReadOnly(False)
+            cell.selectAll()
+
+        def unlock_for_editing(self, focus_addr=None):
+            pin, ok = QtWidgets.QInputDialog.getText(
+                self, "Unlock to Edit",
+                "Enter 3-byte PSC (6 hex digits) to enable byte-by-byte editing:"
+            )
+
+            if not ok:
+                return
+
+            pin = pin.strip().replace(" ", "").upper()
+
+            if len(pin) != 6 or not all(c in "0123456789ABCDEF" for c in pin):
+                QtWidgets.QMessageBox.warning(
+                    self, "Invalid PIN",
+                    "PSC must be exactly 6 hex digits (0-9, A-F).\nExample: FFFFFF"
+                )
+                return
+
+            try:
+                pin_bytes = bytes.fromhex(pin)
+                self.log("Attempting unlock for byte editing...")
+                res = self.intf.unlock_with_pin_bytes(pin_bytes)
+
+                if res == "unlocked":
+                    self.card_unlocked = True
+                    for cell in self.byte_cells:
+                        cell.setReadOnly(False)
+                    self.log("✅ Card unlocked - byte editing enabled")
+                    self.set_status("Unlocked — click any byte to edit")
+
+                    if focus_addr is not None:
+                        cell = self.byte_cells[focus_addr]
+                        cell.setFocus()
+                        cell.selectAll()
+                else:
+                    QtWidgets.QMessageBox.warning(
+                        self, "Unlock Failed", f"Result: {res}"
+                    )
+                    self.log(f"Unlock for editing failed: {res}")
+            except Exception as e:
+                self.handle_exception(e, "Unlock")
+
+        def on_byte_edited(self, addr):
+            cell = self.byte_cells[addr]
+            text = cell.text().upper()
+
+            if len(text) != 2 or not all(c in "0123456789ABCDEF" for c in text):
+                if self.original_data is not None:
+                    cell.blockSignals(True)
+                    cell.setText(f"{self.original_data[addr]:02X}")
+                    cell.blockSignals(False)
+                return
+
+            cell.blockSignals(True)
+            cell.setText(text)
+            cell.blockSignals(False)
+
+            new_val = int(text, 16)
+
+            if self.original_data is not None and new_val == self.original_data[addr]:
+                self.modified.discard(addr)
+                cell.setStyleSheet(ByteCell.UNCHANGED_STYLE)
+            else:
+                self.modified.add(addr)
+                cell.setStyleSheet(ByteCell.MODIFIED_STYLE)
+
+            self.save_btn.setEnabled(len(self.modified) > 0)
+
+        def do_save_bytes(self):
+            if not self.intf.hcard:
+                QtWidgets.QMessageBox.warning(
+                    self, "Not Connected",
+                    "Please select a reader from the Readers menu first."
+                )
+                return
+
+            if not self.modified:
+                return
+
+            changes = sorted(self.modified)
+            preview_lines = [
+                f"0x{addr:02X}: {self.original_data[addr]:02X} → {self.byte_cells[addr].text()}"
+                for addr in changes
+            ]
+            preview = "\n".join(preview_lines[:20])
+            if len(preview_lines) > 20:
+                preview += f"\n... and {len(preview_lines) - 20} more byte(s)"
+
+            msg = (
+                f"⚠️ You are about to write {len(changes)} modified byte(s) to the card:\n\n"
+                f"{preview}\n\n"
+                "This operation is permanent. Continue?"
+            )
+
+            reply = QtWidgets.QMessageBox.warning(
+                self, "Confirm Save", msg,
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No
+            )
+
+            if reply != QtWidgets.QMessageBox.Yes:
+                self.log("Save cancelled by user")
+                return
+
+            try:
+                self.log(f"Saving {len(changes)} modified byte(s)...")
+                self.set_status("Saving changes...")
+
+                for addr in changes:
+                    val = int(self.byte_cells[addr].text(), 16)
+                    self.intf.write(addr, bytes([val]))
+
+                self.log("Verifying changes...")
+                verify_data = self.intf.read(0, MAIN_MEM_SIZE)
+
+                failed = [
+                    addr for addr in changes
+                    if verify_data[addr] != int(self.byte_cells[addr].text(), 16)
+                ]
+
+                self.load_data_into_grid(verify_data, editable_source=True)
+
+                if not failed:
+                    self.log(f"✅ Saved {len(changes)} byte(s) successfully")
+                    self.set_status(f"Saved {len(changes)} byte(s)")
+                    QtWidgets.QMessageBox.information(
+                        self, "Saved",
+                        f"✅ {len(changes)} byte(s) written and verified successfully."
+                    )
+                else:
+                    self.log(f"⚠️ {len(failed)} byte(s) failed to write (protected?)")
+                    self.set_status("Save completed with errors")
+                    QtWidgets.QMessageBox.warning(
+                        self, "Partial Save",
+                        f"⚠️ {len(failed)} byte(s) were not written correctly.\n"
+                        f"Addresses: {', '.join(f'0x{a:02X}' for a in failed)}\n\n"
+                        "They may be write-protected (check Protection Bits)."
+                    )
+            except Exception as e:
+                self.handle_exception(e, "Save")
+
         def check_readers_at_startup(self):
-            """Check for readers at startup and show alert if none found"""
             try:
                 readers = self.intf.list_readers()
                 if not readers:
@@ -975,7 +1692,6 @@ if __name__ == "__main__":
                 self.show_no_readers_alert(error_msg=str(e))
 
         def show_no_readers_alert(self, error_msg=None):
-            """Show alert when no readers are found"""
             msg = "⚠️ No Smart Card Readers Found\n\n"
 
             if error_msg:
@@ -1015,27 +1731,24 @@ if __name__ == "__main__":
                 self.set_status("No readers available")
 
         def create_menus(self):
-            """Create application menu bar"""
-            menubar = self.menuBar()
+            menubar = self.custom_menubar
 
-            # Reader menu
             self.reader_menu = menubar.addMenu("&Readers")
             self.reader_group = QtWidgets.QActionGroup(self)
             self.reader_group.triggered.connect(self.on_reader_selected)
 
-            # Card menu
             card_menu = menubar.addMenu("&Card")
 
             actions = [
                 ("&Read All", self.do_read_all, None),
-                None,  # Separator
+                None,
                 ("&Unlock (PSC)", self.do_unlock, None),
                 ("&Change PIN", self.do_change_pin, "Ctrl+P"),
-                None,  # Separator
+                None,
                 ("&Export HEX", self.do_export_hex, "Ctrl+E"),
                 ("&Import HEX", self.do_import_hex, "Ctrl+I"),
                 ("&Write to Card", self.do_write_to_card, "Ctrl+W"),
-                None,  # Separator
+                None,
                 ("Card &Information", self.show_card_info, None),
                 ("&Security Memory", self.show_security_memory, None),
                 ("P&rotection Bits", self.show_protection_bits, None),
@@ -1052,15 +1765,34 @@ if __name__ == "__main__":
                         action.setShortcut(shortcut)
                     card_menu.addAction(action)
 
-            # Tools menu
             tools_menu = menubar.addMenu("&Tools")
             raw_apdu_action = QtWidgets.QAction("Send Raw &APDU", self)
             raw_apdu_action.setShortcut("Ctrl+R")
             raw_apdu_action.triggered.connect(self.do_send_raw_apdu)
             tools_menu.addAction(raw_apdu_action)
 
-            # Settings menu
             settings_menu = menubar.addMenu("&Settings")
+
+            theme_menu = settings_menu.addMenu("&Theme")
+            self.theme_group = QtWidgets.QActionGroup(self)
+            self.theme_group.setExclusive(True)
+
+            default_theme_action = QtWidgets.QAction("&Default (Original)", self)
+            default_theme_action.setCheckable(True)
+            default_theme_action.setChecked(True)
+            default_theme_action.setData("default")
+            self.theme_group.addAction(default_theme_action)
+            theme_menu.addAction(default_theme_action)
+
+            xp_theme_action = QtWidgets.QAction("&Windows XP", self)
+            xp_theme_action.setCheckable(True)
+            xp_theme_action.setData("xp")
+            self.theme_group.addAction(xp_theme_action)
+            theme_menu.addAction(xp_theme_action)
+
+            self.theme_group.triggered.connect(self.on_theme_selected)
+
+            settings_menu.addSeparator()
 
             self.apdu_log_action = QtWidgets.QAction("Log &APDUs", self)
             self.apdu_log_action.setCheckable(True)
@@ -1074,34 +1806,89 @@ if __name__ == "__main__":
             clear_log_action.triggered.connect(self.clear_log)
             settings_menu.addAction(clear_log_action)
 
-            # Help menu
             help_menu = menubar.addMenu("&Help")
             about_action = QtWidgets.QAction("&About", self)
             about_action.triggered.connect(self.show_about)
             help_menu.addAction(about_action)
 
         def toggle_apdu_logging(self):
-            """Toggle APDU logging on/off"""
             self.intf.log_apdus = self.apdu_log_action.isChecked()
             status = "enabled" if self.intf.log_apdus else "disabled"
             self.log(f"APDU logging {status}")
 
+        def _configure_theme(self, theme):
+            app = QtWidgets.QApplication.instance()
+            xp = theme == "xp"
+
+            if xp:
+                apply_style(app, "windows", build_palette(XP_COLORS), XP_QSS, QtGui.QFont("Tahoma", 8))
+                flags = (QtCore.Qt.Window | QtCore.Qt.FramelessWindowHint |
+                         QtCore.Qt.WindowSystemMenuHint | QtCore.Qt.WindowMinMaxButtonsHint)
+            else:
+                if self.current_theme is None:
+                    # First launch: the native style is already active
+                    app.setStyleSheet(DEFAULT_QSS)
+                else:
+                    apply_style(app, self._default_style_name, self._default_palette,
+                                DEFAULT_QSS, self._default_font)
+                flags = QtCore.Qt.Window
+
+            # Transparency is needed for the rounded corners; it must be set before the
+            # flags, which recreate the native window
+            self.setAttribute(QtCore.Qt.WA_TranslucentBackground, xp)
+            self.setAttribute(QtCore.Qt.WA_NoSystemBackground, xp)
+            self.setWindowFlags(flags)
+
+            self.title_bar.setVisible(xp)
+            self.size_grip.setVisible(xp)
+            self.current_theme = theme
+            self._update_frame()
+
+        def _update_frame(self):
+            """Adapt the XP border and title bar to the window state."""
+            maximized = self.isMaximized()
+            self.title_bar.btn_maximize.set_kind("restore" if maximized else "maximize")
+            margin = 3 if self.current_theme == "xp" else 0
+            self.wrapper_layout.setContentsMargins(margin, margin, margin, margin)
+            for widget in (self.wrapper, self.title_bar):
+                widget.setProperty("maximized", maximized)
+                widget.style().unpolish(widget)
+                widget.style().polish(widget)
+
+        def changeEvent(self, event):
+            super().changeEvent(event)
+            if event.type() == QtCore.QEvent.WindowStateChange:
+                self._update_frame()
+
+        def apply_theme(self, theme):
+            was_visible = self.isVisible()
+            self._configure_theme(theme)
+
+            if was_visible:
+                self.show()
+
+            label = "Windows XP" if theme == "xp" else "Default (Original)"
+            self.log(f"Theme switched to: {label}")
+            self.set_status(f"Theme: {label}")
+
+        def on_theme_selected(self, action):
+            theme = action.data()
+            if theme == self.current_theme:
+                return
+            self.apply_theme(theme)
+
         def clear_log(self):
-            """Clear log view"""
             self.log_view.clear()
             self.log("Log cleared")
 
         def refresh_readers_menu(self):
-            """Refresh the Readers menu"""
             self.reader_menu.clear()
 
-            # Add Refresh action at top
             refresh_action = QtWidgets.QAction("Refresh Readers", self)
             refresh_action.triggered.connect(self.refresh_readers_menu)
             self.reader_menu.addAction(refresh_action)
             self.reader_menu.addSeparator()
 
-            # Recreate reader group
             self.reader_group = QtWidgets.QActionGroup(self)
             self.reader_group.triggered.connect(self.on_reader_selected)
 
@@ -1125,12 +1912,34 @@ if __name__ == "__main__":
             except Exception as e:
                 self.log(f"Error listing readers: {e}")
 
+        def reset_card_state(self):
+            """Forget everything tied to the previous card: unlock, data and pending edits."""
+            if self.modified:
+                self.log(f"⚠️ Discarded {len(self.modified)} unsaved byte change(s)")
+
+            self.card_unlocked = False
+            self.modified.clear()
+            self.original_data = None
+            self.save_btn.setEnabled(False)
+
+            # An imported .hex preview does not belong to a card, so keep it
+            clear_grid = self.grid_mode == "card"
+            for cell in self.byte_cells:
+                cell.setReadOnly(True)
+                if clear_grid:
+                    cell.clear()
+                    cell.setStyleSheet(ByteCell.UNCHANGED_STYLE)
+
+            if clear_grid:
+                self.grid_mode = None
+                self.mem_stack.setCurrentIndex(0)
+
         def on_reader_selected(self, action):
-            """Handle reader selection"""
             reader_name = action.data()
             try:
                 if self.intf.hcard:
                     self.intf.disconnect(release_context=False)
+                self.reset_card_state()
                 self.intf.connect(reader_name)
                 self.current_reader = reader_name
                 self.set_status(f"Connected: {reader_name}")
@@ -1141,17 +1950,8 @@ if __name__ == "__main__":
                 QtWidgets.QMessageBox.critical(self, "Connection Error", str(e))
 
         def handle_card_error(self, error, operation_name, offer_unlock=False, offer_raw_apdu=False):
-            """Generic handler for card errors that uses the exception message from .transmit()
-
-            Args:
-                error: The exception object containing the detailed message
-                operation_name: Name of the operation that failed
-                offer_unlock: If True, show "Unlock Card" and "Check Security" buttons
-                offer_raw_apdu: If True, show "Open Raw APDU" option for INS not supported errors
-            """
             msg = QtWidgets.QMessageBox(self)
 
-            # Set icon based on error type
             if isinstance(error, WrongPINError):
                 msg.setIcon(QtWidgets.QMessageBox.Critical)
                 msg.setWindowTitle("Wrong PIN")
@@ -1166,15 +1966,13 @@ if __name__ == "__main__":
                 msg.setWindowTitle(f"{operation_name} Error")
 
             msg.setText(f"{operation_name} failed")
-            # Use the full error message from .transmit() - this is the key optimization
             msg.setInformativeText(str(error))
 
-            # Handle buttons based on error type
             if offer_raw_apdu and isinstance(error, INSNotSupportedError):
                 msg.addButton("Open Raw APDU Tool", QtWidgets.QMessageBox.YesRole)
                 msg.addButton(QtWidgets.QMessageBox.Close)
 
-                if msg.exec_() == 0:  # Yes role clicked
+                if msg.exec_() == 0:
                     self.do_send_raw_apdu()
             elif offer_unlock:
                 unlock_btn = msg.addButton("Unlock Card", QtWidgets.QMessageBox.ActionRole)
@@ -1193,30 +1991,24 @@ if __name__ == "__main__":
                 msg.exec_()
 
         def handle_exception(self, e, operation_name):
-            """Handle exceptions with specific error type detection"""
             self.log(f"{operation_name} error: {e}")
             self.set_status(f"{operation_name} failed")
 
-            # Use unified handler with error-specific options
             if isinstance(e, INSNotSupportedError):
                 self.handle_card_error(e, operation_name, offer_raw_apdu=True)
             elif isinstance(e, (CommandNotAllowedError, SecurityNotSatisfiedError, WrongPINError)):
                 self.handle_card_error(e, operation_name, offer_unlock=True)
             else:
-                # Generic error without special handling
                 QtWidgets.QMessageBox.critical(self, f"{operation_name} Error", str(e))
 
         def log(self, message):
-            """Add message to log with timestamp"""
             timestamp = datetime.now().strftime("%H:%M:%S")
             self.log_view.appendPlainText(f"[{timestamp}] {message}")
 
         def set_status(self, text):
-            """Set status bar text"""
             self.status_label.setText(text)
 
         def do_read_all(self):
-            """Read all card memory"""
             if not self.intf.hcard:
                 QtWidgets.QMessageBox.warning(
                     self, "Not Connected",
@@ -1228,14 +2020,13 @@ if __name__ == "__main__":
             try:
                 self.log("Reading main memory...")
                 data = self.intf.read(0, MAIN_MEM_SIZE)
-                self.hex_view.setPlainText(hexdump(data))
+                self.load_data_into_grid(data, editable_source=True)
                 self.log(f"Read {len(data)} bytes successfully")
                 self.set_status(f"Read OK — {len(data)} bytes")
             except Exception as e:
                 self.handle_exception(e, "Read")
 
         def do_import_hex(self):
-            """Import raw HEX file (512 hex characters = 256 bytes)"""
             filename, _ = QtWidgets.QFileDialog.getOpenFileName(
                 self, "Import HEX File", "",
                 "HEX Files (*.hex *.txt);;All Files (*.*)"
@@ -1251,13 +2042,13 @@ if __name__ == "__main__":
 
                 if len(hexstr) != MAIN_MEM_SIZE * 2:
                     raise ValueError(
-                        f"HEX file must contain exactly {MAIN_MEM_SIZE*2} hex characters "
+                        f"HEX file must contain exactly {MAIN_MEM_SIZE * 2} hex characters "
                         f"({MAIN_MEM_SIZE} bytes), found {len(hexstr)}"
                     )
 
                 data = bytes.fromhex(hexstr)
                 self.loaded_data = data
-                self.hex_view.setPlainText(hexdump(data))
+                self.load_data_into_grid(data, editable_source=False)
                 self.write_btn.setEnabled(True)
 
                 info = (
@@ -1280,7 +2071,6 @@ if __name__ == "__main__":
                 )
 
         def do_write_to_card(self):
-            """Write loaded data to card"""
             if not self.intf.hcard:
                 QtWidgets.QMessageBox.warning(
                     self, "Not Connected",
@@ -1297,7 +2087,6 @@ if __name__ == "__main__":
                 self.log("Write failed: no data loaded")
                 return
 
-            # Show confirmation dialog
             msg = (
                 "⚠️ WARNING: Write Operation\n\n"
                 "You are about to write data to the card.\n"
@@ -1325,11 +2114,8 @@ if __name__ == "__main__":
                 self.log("Starting write operation...")
                 self.set_status("Writing to card...")
 
-                # Write data
-                self.log(f"Writing {len(self.loaded_data)} bytes...")
                 bytes_written = self.intf.write(0, self.loaded_data)
 
-                # Verify
                 self.log("Verifying written data...")
                 verify_data = self.intf.read(0, MAIN_MEM_SIZE)
 
@@ -1346,10 +2132,8 @@ if __name__ == "__main__":
                     self.log("✅ Verification PASSED")
                     self.set_status(f"Write successful - {bytes_written} bytes")
 
-                    # Update display with new data
-                    self.hex_view.setPlainText(hexdump(verify_data))
+                    self.load_data_into_grid(verify_data, editable_source=True)
                 else:
-                    # Find differences
                     diff_count = sum(
                         1 for i in range(len(verify_data))
                         if verify_data[i] != self.loaded_data[i]
@@ -1374,7 +2158,6 @@ if __name__ == "__main__":
                 self.handle_exception(e, "Write")
 
         def do_export_hex(self):
-            """Export card data as raw HEX (512 hex characters)"""
             if not self.intf.hcard:
                 QtWidgets.QMessageBox.warning(
                     self, "Not Connected",
@@ -1399,7 +2182,6 @@ if __name__ == "__main__":
                     self.log("Export cancelled by user")
                     return
 
-                # Write as continuous hex string
                 with open(filename, "w") as f:
                     f.write(main_memory.hex().upper())
 
@@ -1421,7 +2203,6 @@ if __name__ == "__main__":
                 self.handle_exception(e, "Export")
 
         def do_unlock(self):
-            """Unlock card with 3-byte PSC (6 hex digits)"""
             if not self.intf.hcard:
                 QtWidgets.QMessageBox.warning(
                     self, "Not Connected",
@@ -1453,6 +2234,12 @@ if __name__ == "__main__":
                 self.log(f"Attempting unlock with PSC: {pin}")
                 res = self.intf.unlock_with_pin_bytes(pin_bytes)
 
+                if res == "unlocked":
+                    self.card_unlocked = True
+                    if self.grid_mode == "card":
+                        for cell in self.byte_cells:
+                            cell.setReadOnly(False)
+
                 QtWidgets.QMessageBox.information(self, "Unlock Result", f"Result: {res}")
                 self.set_status(f"Unlock result: {res}")
                 self.log(f"Unlock result: {res}")
@@ -1460,7 +2247,6 @@ if __name__ == "__main__":
                 self.handle_exception(e, "Unlock")
 
         def do_change_pin(self):
-            """Change card PSC (PIN)"""
             if not self.intf.hcard:
                 QtWidgets.QMessageBox.warning(
                     self, "Not Connected",
@@ -1469,11 +2255,9 @@ if __name__ == "__main__":
                 self.log("Change PIN failed: not connected")
                 return
 
-            # Check if OMNIKEY reader
             reader_info = self.intf.get_reader_info()
             is_omnikey = reader_info['is_omnikey']
 
-            # Warning dialog
             msg = (
                 "⚠️ WARNING: Change PIN Operation\n\n"
                 "You are about to change the card's PSC (PIN).\n"
@@ -1514,7 +2298,6 @@ if __name__ == "__main__":
 
             old_pin_bytes = None
 
-            # Get old PIN if OMNIKEY reader
             if is_omnikey:
                 old_pin, ok = QtWidgets.QInputDialog.getText(
                     self, "Change PIN - Old PSC",
@@ -1537,7 +2320,6 @@ if __name__ == "__main__":
                 old_pin_bytes = bytes.fromhex(old_pin)
                 self.log(f"Old PSC provided: {old_pin}")
             else:
-                # For standard readers, remind to unlock first
                 msg_box = QtWidgets.QMessageBox(self)
                 msg_box.setIcon(QtWidgets.QMessageBox.Warning)
                 msg_box.setWindowTitle("Unlock Required")
@@ -1557,7 +2339,6 @@ if __name__ == "__main__":
 
                 if clicked == unlock_btn:
                     self.do_unlock()
-                    # Ask if they want to continue after unlocking
                     retry = QtWidgets.QMessageBox.question(
                         self, "Continue?",
                         "Card unlock attempted. Do you want to continue with PIN change?",
@@ -1569,7 +2350,6 @@ if __name__ == "__main__":
                     self.log("Change PIN cancelled by user")
                     return
 
-            # Get new PIN
             new_pin, ok = QtWidgets.QInputDialog.getText(
                 self, "Change PIN - New PSC",
                 "Enter NEW 3-byte PSC (6 hex digits, e.g. 123456):"
@@ -1588,7 +2368,6 @@ if __name__ == "__main__":
                 self.log("Change PIN failed: invalid new PSC format")
                 return
 
-            # Confirm new PIN
             confirm_pin, ok = QtWidgets.QInputDialog.getText(
                 self, "Confirm New PIN",
                 "Re-enter NEW PSC to confirm:"
@@ -1614,17 +2393,14 @@ if __name__ == "__main__":
                     self.log(f"Attempting OMNIKEY PIN change: {old_pin} -> {new_pin}")
                 else:
                     self.log(f"Attempting standard PIN change to: {new_pin}")
-                    # Try to read current security memory (may not be supported)
                     try:
                         sec_before = self.intf.read_security()
                         self.log(f"Current PSC: {sec_before[1:].hex().upper()}")
                     except INSNotSupportedError:
                         self.log("Note: Reader doesn't support reading security memory")
 
-                # Change PIN (with old PIN for OMNIKEY)
                 self.intf.change_pin(new_pin_bytes, old_pin_bytes)
 
-                # Try to verify change by reading security memory
                 verification_supported = True
                 try:
                     sec_after = self.intf.read_security()
@@ -1633,7 +2409,7 @@ if __name__ == "__main__":
                 except INSNotSupportedError:
                     self.log("Note: Cannot verify PIN change - reader doesn't support reading security memory")
                     verification_supported = False
-                    verified = True  # Assume success based on command response
+                    verified = True
 
                 if verified:
                     info = (
@@ -1674,7 +2450,6 @@ if __name__ == "__main__":
                 self.handle_exception(e, "Change PIN")
 
         def show_card_info(self):
-            """Show card information"""
             if not self.intf.hcard:
                 QtWidgets.QMessageBox.warning(
                     self, "Not Connected",
@@ -1708,7 +2483,6 @@ if __name__ == "__main__":
                 self.handle_exception(e, "Card information")
 
         def show_security_memory(self):
-            """Show security memory"""
             if not self.intf.hcard:
                 QtWidgets.QMessageBox.warning(
                     self, "Not Connected",
@@ -1740,7 +2514,6 @@ if __name__ == "__main__":
                 self.handle_exception(e, "Security memory")
 
         def show_protection_bits(self):
-            """Show protection bits"""
             if not self.intf.hcard:
                 QtWidgets.QMessageBox.warning(
                     self, "Not Connected",
@@ -1752,7 +2525,6 @@ if __name__ == "__main__":
                 self.log("Reading protection bits...")
                 prot = self.intf.read_protection_bits()
 
-                # Convert to binary representation
                 bits = []
                 for byte in prot:
                     for i in range(8):
@@ -1766,7 +2538,6 @@ if __name__ == "__main__":
                     f"Bit = 0: Byte is write-protected\n\n"
                 )
 
-                # Show status of first 32 bytes
                 protected_count = sum(1 for b in bits if b == 0)
                 info += (
                     f"Protected bytes: {protected_count}/32\n"
@@ -1779,7 +2550,6 @@ if __name__ == "__main__":
                 self.handle_exception(e, "Protection bits")
 
         def do_send_raw_apdu(self):
-            """Send raw APDU command to card"""
             if not self.intf.hcard:
                 QtWidgets.QMessageBox.warning(
                     self, "Not Connected",
@@ -1788,17 +2558,14 @@ if __name__ == "__main__":
                 self.log("Send APDU failed: not connected")
                 return
 
-            # Get reader info
             reader_info = self.intf.get_reader_info()
 
-            # Create dialog for APDU input
             dialog = QtWidgets.QDialog(self)
             dialog.setWindowTitle("Send Raw APDU")
             dialog.setMinimumWidth(600)
 
             layout = QtWidgets.QVBoxLayout(dialog)
 
-            # Info label with reader-specific information
             info_text = (
                 "Enter APDU command as hex bytes (space-separated or continuous)\n"
                 "Example: FF B0 00 00 10  or  FFB0000010\n\n"
@@ -1842,7 +2609,6 @@ if __name__ == "__main__":
             info_label.setWordWrap(True)
             layout.addWidget(info_label)
 
-            # APDU input
             apdu_label = QtWidgets.QLabel("APDU Command:")
             layout.addWidget(apdu_label)
 
@@ -1851,7 +2617,6 @@ if __name__ == "__main__":
             apdu_input.setPlaceholderText("FF B0 00 00 10")
             layout.addWidget(apdu_input)
 
-            # Quick templates
             templates_label = QtWidgets.QLabel("Quick Templates:")
             layout.addWidget(templates_label)
 
@@ -1881,7 +2646,6 @@ if __name__ == "__main__":
             templates_layout.addStretch()
             layout.addLayout(templates_layout)
 
-            # Response display
             response_label = QtWidgets.QLabel("Response (will appear after sending):")
             layout.addWidget(response_label)
 
@@ -1891,15 +2655,12 @@ if __name__ == "__main__":
             response_view.setMaximumHeight(150)
             layout.addWidget(response_view)
 
-            # Buttons
             button_layout = QtWidgets.QHBoxLayout()
 
             send_btn = QtWidgets.QPushButton("Send APDU")
             send_btn.setDefault(True)
-            send_btn.setStyleSheet(
-                "QPushButton { background-color: #4CAF50; color: white; "
-                "font-weight: bold; padding: 5px 15px; }"
-            )
+
+            send_btn.setObjectName("SendButton")
 
             close_btn = QtWidgets.QPushButton("Close")
 
@@ -1908,7 +2669,6 @@ if __name__ == "__main__":
             button_layout.addWidget(close_btn)
             layout.addLayout(button_layout)
 
-            # Connect buttons
             close_btn.clicked.connect(dialog.accept)
 
             def send_apdu():
@@ -1918,7 +2678,6 @@ if __name__ == "__main__":
                     QtWidgets.QMessageBox.warning(dialog, "Empty APDU", "Please enter an APDU command.")
                     return
 
-                # Validate hex
                 if not all(c in "0123456789ABCDEF" for c in apdu_str):
                     QtWidgets.QMessageBox.warning(
                         dialog, "Invalid APDU",
@@ -1934,13 +2693,11 @@ if __name__ == "__main__":
                     return
 
                 try:
-                    # Convert to bytes
                     apdu_bytes = bytes.fromhex(apdu_str)
                     apdu_list = list(apdu_bytes)
 
                     self.log(f"Sending raw APDU: {format_apdu(apdu_list)}")
 
-                    # Send APDU (without exception checks) - bypass the interface method
                     if self.intf.log_apdus:
                         self.log(f">> APDU: {format_apdu(apdu_list)}")
 
@@ -1951,11 +2708,9 @@ if __name__ == "__main__":
                     if self.intf.log_apdus:
                         self.log(f"<< RESP: {format_apdu(response)} ({len(response)} bytes)")
 
-                    # Format response
                     response_text = f"Raw Response ({len(response)} bytes):\n"
                     response_text += format_apdu(response) + "\n\n"
 
-                    # Parse status words
                     if len(response) >= 2:
                         sw1, sw2 = response[-2], response[-1]
                         response_text += f"Status Words:\n"
@@ -1975,18 +2730,15 @@ if __name__ == "__main__":
                         else:
                             response_text += f"  Status: ERROR ⚠️\n\n"
 
-                        # Data bytes (if any)
                         if len(response) > 2:
                             data_bytes = response[:-2]
                             response_text += f"Data ({len(data_bytes)} bytes):\n"
                             response_text += format_apdu(data_bytes) + "\n\n"
 
-                            # Hex dump for larger data
                             if len(data_bytes) > 8:
                                 response_text += "Hex Dump:\n"
                                 response_text += hexdump(bytes(data_bytes)) + "\n\n"
 
-                            # ASCII representation
                             ascii_repr = ''.join(
                                 chr(b) if 32 <= b < 127 else '.'
                                 for b in data_bytes
@@ -2006,13 +2758,11 @@ if __name__ == "__main__":
 
             send_btn.clicked.connect(send_apdu)
 
-            # Allow Enter key to send
             apdu_input.returnPressed.connect(send_apdu)
 
             dialog.exec_()
 
         def show_about(self):
-            """Show about dialog"""
             about_text = """SLE4442 Manager
 
 A tool for reading and writing SLE4442 memory cards.
@@ -2035,7 +2785,6 @@ Always backup your cards before making changes."""
             QtWidgets.QMessageBox.about(self, "About SLE4442 Manager", about_text)
 
         def closeEvent(self, event):
-            """Handle window close event"""
             try:
                 if self.intf.hcard:
                     self.intf.disconnect()
@@ -2043,6 +2792,23 @@ Always backup your cards before making changes."""
             except:
                 pass
             event.accept()
+
+# Entry point
+if __name__ == "__main__":
+    parser = build_cli_parser()
+    args = parser.parse_args()
+
+    # If a command is specified, run CLI mode
+    if args.command: sys.exit(run_cli_with_args(args))
+
+    # Otherwise, try to launch GUI
+    if args.nogui or not HAS_QT:
+        if not HAS_QT and not args.nogui:
+            print("PyQt5 not available. Use CLI commands or install PyQt5 for GUI.")
+            print("\nTry: python sle4442_manager.py --help")
+        else:
+            print("Use CLI commands. Try: python sle4442_manager.py --help")
+        sys.exit(0)
 
     app = QtWidgets.QApplication(sys.argv)
     win = MainWindow()

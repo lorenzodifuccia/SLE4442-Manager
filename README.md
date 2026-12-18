@@ -2,7 +2,7 @@
 
 A comprehensive tool for reading, writing, and managing SLE4442 smart cards with both GUI (PyQt5) and CLI support.
 
-<p align="center"><img width="700" alt="SLE4442 Manager GUI" src="https://github.com/user-attachments/assets/9298edc5-a93b-4b7c-aacd-925f1c2f8aa0" /></p>
+<p align="center"><img width="700" alt="SLE4442 Manager GUI" src="images/read_memory.png" /></p>
 
 
 ## Acknowledgments
@@ -11,6 +11,8 @@ Thanks to [@luu176](https://github.com/luu176/SLE4442-Card-Manager) and [@hvfran
 
 ## Features
 - **Read and Write card memory**
+- **Interactive byte-by-byte editing** with highlighting of unsaved changes
+- **Configurable memory grid** (8, 16 or 32 columns)
 - **Import/Export** raw HEX format files
 - **Read security memory** (error counter and protection bits)
 - **Unlock and Change PSC** (PIN)
@@ -18,33 +20,44 @@ Thanks to [@luu176](https://github.com/luu176/SLE4442-Card-Manager) and [@hvfran
 - **Multiple reader support** with automatic detection
 - **APDU logging** for debugging
 - **Full CLI support** for automation and scripting
+- **Optional Windows XP theme** (Settings > Theme)
 
 ## Screenshots
 
+### Interactive Memory Grid
+<p align="center"><img width="700" alt="Interactive memory grid with 32 columns" src="images/grid.png" /></p>
+
 ### Read Operations
-<p align="center"><img width="700" alt="Read card memory" src="https://github.com/user-attachments/assets/9298edc5-a93b-4b7c-aacd-925f1c2f8aa0" /></p>
+<p align="center"><img width="700" alt="Read card memory" src="images/read_memory.png" /></p>
 
 ### Export and Import
-<p align="center"><img width="700" alt="Export and Import functionality" src="https://github.com/user-attachments/assets/aad7e501-ca75-43e0-9e3a-cb9dc5784fb1" /></p>
-<p align="center"><img width="700" alt="Export and Import functionality" src="https://github.com/user-attachments/assets/de0fda02-649b-42a7-915d-60bd4e40809a" /></p>
+<p align="center"><img width="700" alt="Export card memory to a .hex file" src="images/export.png" /></p>
+<p align="center"><img width="700" alt="Import a .hex file" src="images/import.png" /></p>
 
 ### Write Operations
-<p align="center"><img width="700" alt="Write to card" src="https://github.com/user-attachments/assets/bde4e301-222b-48db-9a06-a279744ed7d2" /></p>
+<p align="center"><img width="700" alt="Write to card" src="images/write_card.png" /></p>
+
+### Write One or More Bytes
+<p align="center"><img width="700" alt="Write individual modified bytes to the card" src="images/write_memory.png" /></p>
 
 ### PIN Management and Exception Handling
-<p align="center"><img width="700" alt="PIN unlock and error handling" src="https://github.com/user-attachments/assets/41599225-f303-4ffa-9acd-4b22d2a3ac6f" /></p>
+<p align="center"><img width="700" alt="PIN unlock and error handling" src="images/pin_error.png" /></p>
 
 ### Raw APDU and Logs
-<p align="center"><img width="700" alt="Raw APDU commands and logging" src="https://github.com/user-attachments/assets/61274054-01b9-42db-99ad-3398b07c3bfd" /></p>
+<p align="center"><img width="700" alt="Raw APDU commands and logging" src="images/raw_apdu.png" /></p>
+
+### Windows XP Theme
+<p align="center"><img width="700" alt="Windows XP Theme" src="images/windowsxp_theme.png" /></p>
 
 ## Quick Start
 
 ```bash
 pip install pyscard
-pip install PyQt5 --config-settings --confirm-license # Optional, for GUI mode
+pip install PyQt5 # Optional, for GUI mode
 
+# Or install the tested versions of both
+pip install -r requirements.txt
 
 python sle4442_manager.py
-
 python sle4442_manager.py --nogui # for CLI mode
 ```
