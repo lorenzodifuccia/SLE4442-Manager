@@ -282,14 +282,13 @@ class SLE4442Interface:
 
         Le is a single APDU byte, so it can never exceed 255 - requesting
         MAIN_MEM_SIZE (256) in a single transaction overflows it. On top of
-        that, some readers ignore Le for this pseudo-APDU and return more
-        bytes than requested per transaction. To handle both cases, reads
-        are issued in chunks (self.read_chunk_size), and every byte the
-        reader actually returns is kept (nothing is discarded) - so the
-        result may be longer than `length` if the reader over-delivers.
-        The address is advanced by however many bytes were actually
-        received each time, and the loop stops once at least `length`
-        bytes have been collected.
+        that, some readers return more bytes than requested (e.g. they append
+        the 4 protection-memory bytes after the data). Reads are therefore
+        issued in chunks (self.read_chunk_size) and anything beyond the
+        requested length is discarded, since it is not main memory content.
+        If a reader returns fewer bytes than requested, the next chunk
+        resumes from the first missing address. The result is always exactly
+        `length` bytes long.
         """
         if length <= 0:
             return b''
@@ -315,11 +314,8 @@ class SLE4442Interface:
                     f"(expected up to {le} bytes)"
                 )
 
-            if len(chunk) > le and self.log_callback:
-                self.log_callback(
-                    f"Read at address {current_addr:02X}: reader returned "
-                    f"{len(chunk)} bytes for a {le}-byte request - keeping all of them"
-                )
+            # Extra trailing bytes are not main memory: drop them
+            chunk = chunk[:le]
 
             data.extend(chunk)
             current_addr += len(chunk)
