@@ -11,6 +11,8 @@ Thanks to [@luu176](https://github.com/luu176/SLE4442-Card-Manager) and [@hvfran
 
 ## Features
 - **Read and Write card memory**
+- **Interactive byte-by-byte editing** with highlighting of unsaved changes
+- **Configurable memory grid** (8, 16 or 32 columns)
 - **Import/Export** raw HEX format files
 - **Read security memory** (error counter and protection bits)
 - **Unlock and Change PSC** (PIN)
@@ -18,11 +20,7 @@ Thanks to [@luu176](https://github.com/luu176/SLE4442-Card-Manager) and [@hvfran
 - **Multiple reader support** with automatic detection
 - **APDU logging** for debugging
 - **Full CLI support** for automation and scripting
-
-**GUI Overhaul (added by [@edomari](https://github.com/edomari)):**
-- **Interactive byte-by-byte grid editing** with unsaved changes tracking (highlights modified bytes)
-- **Dynamic grid formatting** (switch between 8, 16, and 32 columns instantly)
-- **Theme support** featuring a retro Windows XP mode
+- **Optional Windows XP theme** (Settings > Theme)
 
 ## Screenshots
 
@@ -39,8 +37,8 @@ Thanks to [@luu176](https://github.com/luu176/SLE4442-Card-Manager) and [@hvfran
 ### Write Operations
 <p align="center"><img width="700" alt="Write to card" src="https://github.com/user-attachments/assets/bde4e301-222b-48db-9a06-a279744ed7d2" /></p>
 
-### Write one or more bytes
-<p align="center"><img width="700" alt="PIN unlock and error handling" src="images/write_memory.png" /></p>
+### Write One or More Bytes
+<p align="center"><img width="700" alt="Write individual modified bytes to the card" src="images/write_memory.png" /></p>
 
 ### PIN Management and Exception Handling
 <p align="center"><img width="700" alt="PIN unlock and error handling" src="https://github.com/user-attachments/assets/41599225-f303-4ffa-9acd-4b22d2a3ac6f" /></p>
@@ -56,6 +54,9 @@ Thanks to [@luu176](https://github.com/luu176/SLE4442-Card-Manager) and [@hvfran
 ```bash
 pip install pyscard
 pip install PyQt5 # Optional, for GUI mode
+
+# Or install the tested versions of both
+pip install -r requirements.txt
 
 python sle4442_manager.py
 python sle4442_manager.py --nogui # for CLI mode
