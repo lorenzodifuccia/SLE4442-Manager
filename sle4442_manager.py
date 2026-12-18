@@ -1863,19 +1863,38 @@ if HAS_QT:
             except Exception as e:
                 self.log(f"Error listing readers: {e}")
 
+        def reset_card_state(self):
+            """Forget everything tied to the previous card: unlock, data and pending edits."""
+            if self.modified:
+                self.log(f"⚠️ Discarded {len(self.modified)} unsaved byte change(s)")
+
+            self.card_unlocked = False
+            self.modified.clear()
+            self.original_data = None
+            self.save_btn.setEnabled(False)
+
+            # An imported .hex preview does not belong to a card, so keep it
+            clear_grid = self.grid_mode == "card"
+            for cell in self.byte_cells:
+                cell.setReadOnly(True)
+                if clear_grid:
+                    cell.clear()
+                    cell.setStyleSheet(ByteCell.UNCHANGED_STYLE)
+
+            if clear_grid:
+                self.grid_mode = None
+                self.mem_stack.setCurrentIndex(0)
+
         def on_reader_selected(self, action):
             reader_name = action.data()
             try:
                 if self.intf.hcard:
                     self.intf.disconnect(release_context=False)
+                self.reset_card_state()
                 self.intf.connect(reader_name)
                 self.current_reader = reader_name
                 self.set_status(f"Connected: {reader_name}")
                 self.log(f"Connected to reader: {reader_name}")
-
-                self.card_unlocked = False
-                for cell in self.byte_cells:
-                    cell.setReadOnly(True)
             except Exception as e:
                 self.set_status("Connection failed")
                 self.log(f"Error connecting to {reader_name}: {e}")
