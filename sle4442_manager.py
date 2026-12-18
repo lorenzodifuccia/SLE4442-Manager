@@ -907,214 +907,216 @@ Examples:
 
     return parser
 
+# Default theme: fixed dark blue-grey palette, identical on every desktop
+DEFAULT_COLORS = {
+    "Window": "#23252E", "WindowText": "#FFFFFF",
+    "Base": "#272A34", "AlternateBase": "#2D313B", "Text": "#D5D7DC",
+    "Button": "#262A33", "ButtonText": "#FFFFFF", "BrightText": "#FFFFFF",
+    "ToolTipBase": "#2D313B", "ToolTipText": "#FFFFFF",
+    "Highlight": "#2777FF", "HighlightedText": "#FFFFFF",
+    "Link": "#5C9DFF", "PlaceholderText": "#7C818E",
+}
+
+DEFAULT_QSS = """
+#HexScroll, #MemoryPlaceholder {
+    background-color: #272A34;
+    border: 1px solid #1B1D23;
+    border-radius: 4px;
+}
+#HexGrid { background-color: #272A34; }
+#MemoryPlaceholder { color: #7C818E; font-size: 14px; }
+
+#GridHeader { color: #7FA8E8; font-weight: bold; }
+
+#ByteCell {
+    background-color: #2D313B;
+    color: #E4E6EA;
+    border: 1px solid #3A3F4C;
+    border-radius: 3px;
+    padding: 2px 0px;
+}
+#ByteCell:hover { border-color: #5C9DFF; }
+#ByteCell:focus { border-color: #2777FF; background-color: #323848; }
+
+#WriteButton:enabled { background-color: #ff9800; color: white; font-weight: bold; }
+#SaveButton:enabled { background-color: #4CAF50; color: white; font-weight: bold; }
+#SendButton { background-color: #4CAF50; color: white; font-weight: bold; padding: 5px 15px; }
+"""
+
 # Windows XP (Luna) theme
+XP_COLORS = {
+    "Window": "#ECE9D8", "WindowText": "#000000",
+    "Base": "#FFFFFF", "AlternateBase": "#F5F3EA", "Text": "#000000",
+    "Button": "#ECE9D8", "ButtonText": "#000000", "BrightText": "#FFFFFF",
+    "ToolTipBase": "#FFFFE1", "ToolTipText": "#000000",
+    "Highlight": "#316AC5", "HighlightedText": "#FFFFFF",
+    "Link": "#0046D5", "PlaceholderText": "#808080",
+}
+
 XP_QSS = """
-/* ---------- Reset Globale Anti-Dark Mode ---------- */
-/* Forza lo sfondo beige e il testo nero su TUTTI i widget, isolando l'app dal sistema */
+/* Beige background and black text on every widget, isolating the app from the system theme */
 QWidget {
     background-color: #ECE9D8;
     color: #000000;
     font-family: "Tahoma", "Segoe UI", sans-serif;
     font-size: 8pt;
 }
+QLabel { background: transparent; }
+QToolTip { background-color: #FFFFE1; color: #000000; border: 1px solid #000000; }
 
-/* ---------- Finestra Frameless ---------- */
-/* Il QMainWindow deve rimanere trasparente per permettere i bordi arrotondati del wrapper */
-QMainWindow {
-    background: transparent;
-}
+/* ---------- Frameless window ---------- */
+/* Transparent: the rounded corners are drawn by the wrapper */
+QMainWindow { background: transparent; }
 
 #MainWindowWrapper {
     background-color: #ECE9D8;
-    border: 3px solid #0054E3;
-    border-top-left-radius: 8px;
-    border-top-right-radius: 8px;
+    border: 3px solid #0855DD;
+    border-top-left-radius: 9px;
+    border-top-right-radius: 9px;
 }
+#MainWindowWrapper[maximized="true"] { border-radius: 0px; }
 
-/* ---------- Barra del Titolo ---------- */
+/* ---------- Title bar ---------- */
 #CustomTitleBar {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, 
-        stop:0 #0058E6, stop:0.1 #3A93FF, stop:0.8 #288EFE, stop:1 #1240AB);
-    border-top-left-radius: 4px;
-    border-top-right-radius: 4px;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #0855DD, stop:0.08 #4FA3FF, stop:0.2 #1F78F5,
+        stop:0.55 #0A63EE, stop:0.88 #1B74FA, stop:1 #0855DD);
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
 }
+#CustomTitleBar[maximized="true"] { border-radius: 0px; }
 
 #TitleLabel {
-    background: transparent;
-    color: black;
+    color: #FFFFFF;
     font-weight: bold;
     font-family: "Trebuchet MS", "Tahoma", sans-serif;
     font-size: 10pt;
-    padding-left: 4px;
 }
+#TitleIcon { background: transparent; }
 
-/* ---------- Pulsanti Barra del Titolo ---------- */
-#MinMaxButton {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #4698FE, stop:1 #0654D2);
-    color: white;
-    border: 1px solid white;
+#TitleButton, #CloseButton {
+    border: 1px solid #FFFFFF;
     border-radius: 3px;
-    font-weight: bold;
-    font-size: 10pt;
-    margin-top: 2px;
-    margin-bottom: 2px;
+    padding: 0px;
+    min-height: 0px;
 }
-
-#MinMaxButton:hover {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #60A5FE, stop:1 #1C65DB);
+#TitleButton {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #7FB2FF, stop:0.4 #3C7FF0, stop:1 #1C5AD6);
 }
-
+#TitleButton:hover {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #A9CCFF, stop:0.4 #5C9BFF, stop:1 #3A78EE);
+}
+#TitleButton:pressed { background: #1746A8; }
 #CloseButton {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #E04343, stop:1 #B91B1B);
-    color: white;
-    border: 1px solid white;
-    border-radius: 3px;
-    font-weight: bold;
-    font-size: 9pt;
-    margin-top: 2px;
-    margin-bottom: 2px;
-    margin-right: 2px;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #F0A088, stop:0.4 #E1573A, stop:1 #C2330F);
 }
-
 #CloseButton:hover {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #E76666, stop:1 #CC2D2D);
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #FFC0AC, stop:0.4 #F5775A, stop:1 #DD4A24);
 }
+#CloseButton:pressed { background: #9C2A0C; }
 
-/* ---------- Menu bar ---------- */
+/* ---------- Menu ---------- */
 QMenuBar {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #3B78C3, stop:1 #2A5DA8);
-    color: white;
-    border-bottom: 1px solid #1A3D6E;
-    padding: 2px;
+    background: #ECE9D8;
+    border-bottom: 1px solid #D0CCBA;
+    padding: 1px 2px;
 }
+QMenuBar::item { background: transparent; padding: 4px 8px; }
+QMenuBar::item:selected, QMenuBar::item:pressed { background: #316AC5; color: #FFFFFF; }
 
-QMenuBar::item {
-    background: transparent;
-    padding: 4px 10px;
-    color: white;
-}
+QMenu { background-color: #FFFFFF; border: 1px solid #ACA899; padding: 2px; }
+QMenu::item { background-color: transparent; padding: 4px 24px; }
+QMenu::item:selected { background: #316AC5; color: #FFFFFF; }
+QMenu::item:disabled { background: transparent; color: #ACA899; }
+QMenu::separator { height: 1px; background: #D0CCBA; margin: 3px 2px; }
 
-QMenuBar::item:selected {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #FFD966, stop:1 #FFB700);
-    color: black;
-    border: 1px solid #C08000;
-    border-radius: 2px;
-}
-
-QMenu {
-    background-color: #FFFFFF;
-    border: 1px solid #7F9DB9;
-}
-
-QMenu::item {
-    background-color: transparent;
-    padding: 4px 24px 4px 24px;
-}
-
-QMenu::item:selected {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #FFE49C, stop:1 #FFB700);
-    border: 1px solid #C08000;
-}
-
-QMenu::separator {
-    height: 1px;
-    background: #D4D0C8;
-    margin: 4px 2px;
-}
-
-/* ---------- Etichette (Trasparenza) ---------- */
-QLabel {
-    background: transparent;
-}
-
-/* ---------- Pulsanti Generici ---------- */
+/* ---------- Buttons ---------- */
 QPushButton {
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #FFFFFF, stop:0.5 #ECE9D8, stop:1 #D6D2C2);
-    border: 1px solid #919B9C;
+        stop:0 #FFFFFF, stop:0.85 #F0EEE4, stop:1 #D8D3C4);
+    border: 1px solid #003C74;
     border-radius: 3px;
-    padding: 4px 14px;
-    min-height: 20px;
+    padding: 3px 14px;
+    min-height: 18px;
 }
-
-QPushButton:hover {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #FFFFFF, stop:0.5 #FFF3CE, stop:1 #FFDB7A);
-    border: 1px solid #CC9933;
-}
-
+QPushButton:hover { border: 2px solid #F3B13C; padding: 2px 13px; }
+QPushButton:default { border: 2px solid #98B8EA; padding: 2px 13px; }
 QPushButton:pressed {
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #E8D28A, stop:1 #FCE29B);
-    border: 1px solid #C08000;
+        stop:0 #D5D1C4, stop:1 #EEECE2);
+    border: 1px solid #003C74;
+    padding: 3px 14px;
 }
-
 QPushButton:disabled {
-    background: #ECE9D8;
-    color: #A0A0A0;
-    border: 1px solid #C0C0C0;
+    background: #F5F4EA;
+    color: #A1A192;
+    border: 1px solid #C9C7BA;
+    padding: 3px 14px;
 }
 
-/* ---------- Campi di testo e Aree Dati ---------- */
+/* ---------- Text fields and data areas ---------- */
 QLineEdit, QPlainTextEdit, QTextEdit {
     background-color: #FFFFFF;
     border: 1px solid #7F9DB9;
-    border-top: 1px solid #4A6B8A;
-    border-left: 1px solid #4A6B8A;
     padding: 2px;
     selection-background-color: #316AC5;
-    selection-color: white;
+    selection-color: #FFFFFF;
+}
+QComboBox QAbstractItemView {
+    background-color: #FFFFFF;
+    border: 1px solid #7F9DB9;
+    selection-background-color: #316AC5;
+    selection-color: #FFFFFF;
 }
 
-QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus {
-    border: 1px solid #3B78C3;
-}
-
-/* ---------- ScrollArea (Risolve il problema della griglia scura) ---------- */
-QScrollArea {
-    background-color: #ECE9D8;
-    border: none;
-}
-QScrollArea > QWidget > QWidget {
-    background-color: #ECE9D8;
-}
+/* ---------- Memory grid ---------- */
+#HexScroll, #MemoryPlaceholder { background-color: #FFFFFF; border: 1px solid #7F9DB9; }
+#HexGrid { background-color: #FFFFFF; }
+#MemoryPlaceholder { color: #808080; font-size: 14px; }
+#GridHeader { color: #0046D5; font-weight: bold; }
+#ByteCell { border: 1px solid #C5D3E2; padding: 2px 0px; }
+#ByteCell:hover { border-color: #F3B13C; }
+#ByteCell:focus { border-color: #316AC5; background-color: #EAF1FC; }
 
 /* ---------- Scrollbar ---------- */
-QScrollBar:vertical {
-    background: #ECE9D8;
-    width: 16px;
-    border: 1px solid #ACA899;
+QScrollBar:vertical { background: #F3F1EA; width: 16px; border: none; }
+QScrollBar:horizontal { background: #F3F1EA; height: 16px; border: none; }
+QScrollBar::handle {
+    background: #C6D5FD;
+    border: 1px solid #98B0E8;
+    border-radius: 3px;
+    margin: 1px;
 }
-
-QScrollBar::handle:vertical {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-        stop:0 #D6D2C2, stop:0.5 #F5F3EA, stop:1 #D6D2C2);
-    border: 1px solid #ACA899;
-    min-height: 20px;
-}
-
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
-    background: #ECE9D8;
-    border: 1px solid #ACA899;
-    height: 16px;
-}
-
-/* ---------- Dialoghi / MessageBox ---------- */
-QDialog, QMessageBox {
-    background-color: #ECE9D8;
-}
+QScrollBar::handle:hover { background: #DAE5FF; }
+QScrollBar::handle:pressed { background: #A9BFF5; }
+QScrollBar::handle:vertical { min-height: 24px; }
+QScrollBar::handle:horizontal { min-width: 24px; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0px; height: 0px; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 """
 
-def apply_xp_style(app):
-    """Applica il tema Windows XP (Luna) bloccando i temi scuri moderni."""
-    # Imposta lo stile base nativo su 'windows' per disattivare
-    # il motore di rendering moderno che eredita la dark mode
-    app.setStyle("windows")
-    app.setFont(QtGui.QFont("Tahoma", 8))
-    app.setStyleSheet(XP_QSS)
+
+def build_palette(colors):
+    """Build a complete QPalette, including the colors of disabled widgets."""
+    palette = QtGui.QPalette(QtGui.QColor(colors["Button"]), QtGui.QColor(colors["Window"]))
+    for role, color in colors.items():
+        palette.setColor(getattr(QtGui.QPalette, role), QtGui.QColor(color))
+    for role in ("WindowText", "Text", "ButtonText"):
+        palette.setColor(QtGui.QPalette.Disabled, getattr(QtGui.QPalette, role), QtGui.QColor("#7C818E"))
+    return palette
+
+
+def apply_style(app, style_name, colors, qss, font):
+    """Apply style, palette, font and stylesheet to the whole application."""
+    app.setStyleSheet("")
+    app.setStyle(style_name)
+    app.setPalette(build_palette(colors))
+    app.setFont(font)
+    app.setStyleSheet(qss)
 
 # PyQt GUI
 if HAS_QT:
@@ -1123,11 +1125,12 @@ if HAS_QT:
         clicked = QtCore.pyqtSignal(int)
 
         UNCHANGED_STYLE = ""
-        MODIFIED_STYLE = "background-color: #FFF3A0; color: #000000; font-weight: bold;"
+        MODIFIED_STYLE = "background-color: #FFE082; color: #000000; border-color: #F3B13C; font-weight: bold;"
 
         def __init__(self, addr, parent=None):
             super().__init__(parent)
             self.addr = addr
+            self.setObjectName("ByteCell")
             self.setMaxLength(2)
             self.setAlignment(QtCore.Qt.AlignCenter)
             self.setFont(QtGui.QFont("Courier", 10))
@@ -1142,72 +1145,144 @@ if HAS_QT:
             super().mousePressEvent(event)
 
 
+    class TitleButton(QtWidgets.QPushButton):
+        """Title bar button with a custom-painted symbol."""
+
+        def __init__(self, kind, parent=None):
+            super().__init__(parent)
+            self.kind = kind
+            self.setObjectName("CloseButton" if kind == "close" else "TitleButton")
+            self.setFixedSize(21, 21)
+            self.setFocusPolicy(QtCore.Qt.NoFocus)
+
+        def set_kind(self, kind):
+            self.kind = kind
+            self.update()
+
+        def paintEvent(self, event):
+            super().paintEvent(event)
+            p = QtGui.QPainter(self)
+            p.setPen(QtGui.QPen(QtCore.Qt.white, 2))
+            if self.kind == "close":
+                p.setRenderHint(QtGui.QPainter.Antialiasing)
+                p.drawLine(6, 6, 15, 15)
+                p.drawLine(15, 6, 6, 15)
+            elif self.kind == "minimize":
+                p.drawLine(6, 15, 12, 15)
+            elif self.kind == "maximize":
+                p.drawRect(6, 6, 9, 9)
+            else:  # restore
+                p.setPen(QtGui.QPen(QtCore.Qt.white, 1))
+                p.drawRect(8, 5, 7, 7)
+                p.fillRect(5, 8, 8, 8, QtGui.QColor("#3C7FF0"))
+                p.drawRect(5, 8, 7, 7)
+
+
+    def create_app_icon():
+        """Draw the app icon: a smart card with a golden chip."""
+        pixmap = QtGui.QPixmap(64, 64)
+        pixmap.fill(QtCore.Qt.transparent)
+        p = QtGui.QPainter(pixmap)
+        p.setRenderHint(QtGui.QPainter.Antialiasing)
+        p.setPen(QtGui.QPen(QtGui.QColor("#FFFFFF"), 3))
+        p.setBrush(QtGui.QColor("#4F9BFF"))
+        p.drawRoundedRect(3, 11, 58, 42, 6, 6)
+        p.setPen(QtGui.QPen(QtGui.QColor("#9A6A00"), 2))
+        p.setBrush(QtGui.QColor("#FFD25A"))
+        p.drawRoundedRect(12, 22, 20, 18, 3, 3)
+        p.drawLine(12, 31, 32, 31)
+        p.drawLine(22, 22, 22, 40)
+        p.end()
+        return QtGui.QIcon(pixmap)
+
+
     class CustomTitleBar(QtWidgets.QWidget):
-        """Barra del titolo personalizzata stile Windows XP."""
+        """Custom Windows XP style title bar."""
 
         def __init__(self, parent):
             super().__init__(parent)
-            self.parent = parent
             self.setObjectName("CustomTitleBar")
-            self.setFixedHeight(30)
+            self.setFixedHeight(29)
 
-            # Forza l'applicazione del background
+            # Force the stylesheet background to be painted
             self.setAttribute(QtCore.Qt.WA_StyledBackground, True)
 
             layout = QtWidgets.QHBoxLayout(self)
-            layout.setContentsMargins(5, 0, 0, 0)
+            layout.setContentsMargins(6, 0, 4, 0)
             layout.setSpacing(2)
+
+            icon_label = QtWidgets.QLabel()
+            icon_label.setObjectName("TitleIcon")
+            icon_label.setPixmap(create_app_icon().pixmap(18, 18))
 
             self.title_label = QtWidgets.QLabel("SLE4442 Manager")
             self.title_label.setObjectName("TitleLabel")
+            shadow = QtWidgets.QGraphicsDropShadowEffect(self)
+            shadow.setOffset(1, 1)
+            shadow.setBlurRadius(2)
+            shadow.setColor(QtGui.QColor("#0A1F6B"))
+            self.title_label.setGraphicsEffect(shadow)
 
-            self.btn_minimize = QtWidgets.QPushButton("-")
-            self.btn_minimize.setFixedSize(22, 22)
-            self.btn_minimize.setObjectName("MinMaxButton")
-            self.btn_minimize.clicked.connect(self.parent.showMinimized)
-
-            self.btn_maximize = QtWidgets.QPushButton("□")
-            self.btn_maximize.setFixedSize(22, 22)
-            self.btn_maximize.setObjectName("MinMaxButton")
+            self.btn_minimize = TitleButton("minimize")
+            self.btn_minimize.clicked.connect(lambda: self.window().showMinimized())
+            self.btn_maximize = TitleButton("maximize")
             self.btn_maximize.clicked.connect(self.toggle_maximize)
+            self.btn_close = TitleButton("close")
+            self.btn_close.clicked.connect(lambda: self.window().close())
 
-            self.btn_close = QtWidgets.QPushButton("X")
-            self.btn_close.setFixedSize(22, 22)
-            self.btn_close.setObjectName("CloseButton")
-            self.btn_close.clicked.connect(self.parent.close)
-
+            layout.addWidget(icon_label)
+            layout.addSpacing(3)
             layout.addWidget(self.title_label)
             layout.addStretch()
             layout.addWidget(self.btn_minimize)
             layout.addWidget(self.btn_maximize)
             layout.addWidget(self.btn_close)
 
-            self._drag_pos = None
+            self._press_pos = None
+            self._drag_offset = None
 
         def toggle_maximize(self):
-            if self.parent.isMaximized():
-                self.parent.showNormal()
-                self.btn_maximize.setText("□")
+            if self.window().isMaximized():
+                self.window().showNormal()
             else:
-                self.parent.showMaximized()
-                self.btn_maximize.setText("❐")
+                self.window().showMaximized()
 
         def mousePressEvent(self, event):
             if event.button() == QtCore.Qt.LeftButton:
-                self._drag_pos = event.globalPos() - self.parent.frameGeometry().topLeft()
+                self._press_pos = event.globalPos()
+                self._drag_offset = None
                 event.accept()
 
         def mouseMoveEvent(self, event):
-            if event.buttons() == QtCore.Qt.LeftButton and self._drag_pos is not None:
-                if self.parent.isMaximized():
-                    self.parent.showNormal()
-                    self.btn_maximize.setText("□")
-                    self._drag_pos = QtCore.QPoint(self.width() // 2, event.pos().y())
-                self.parent.move(event.globalPos() - self._drag_pos)
-                event.accept()
+            if not event.buttons() & QtCore.Qt.LeftButton:
+                return
+            win = self.window()
+
+            if self._press_pos is not None:
+                distance = (event.globalPos() - self._press_pos).manhattanLength()
+                if distance < QtWidgets.QApplication.startDragDistance():
+                    return
+                press_pos, self._press_pos = self._press_pos, None
+
+                # On Wayland a window cannot reposition itself with move():
+                # dragging must be delegated to the window manager
+                if win.windowHandle().startSystemMove():
+                    return
+                self._drag_offset = press_pos - win.frameGeometry().topLeft()
+
+            if self._drag_offset is not None:
+                if win.isMaximized():
+                    win.showNormal()
+                    self._drag_offset = QtCore.QPoint(win.width() // 2, event.pos().y())
+                win.move(event.globalPos() - self._drag_offset)
+
+        def mouseReleaseEvent(self, event):
+            self._press_pos = None
+            self._drag_offset = None
 
         def mouseDoubleClickEvent(self, event):
             if event.button() == QtCore.Qt.LeftButton:
+                self._press_pos = None
                 self.toggle_maximize()
                 event.accept()
 
@@ -1216,39 +1291,35 @@ if HAS_QT:
         def __init__(self):
             super().__init__()
             self.setWindowTitle("SLE4442 Manager")
-            self.resize(1000, 700)
+            self.setWindowIcon(create_app_icon())
+            self.resize(1000, 800)
 
-            # --- FORZA LO STILE FUSION COME DEFAULT (Bottoni arrotondati) ---
-            self._default_style_name = "Fusion"
+            # System font, restored when switching back to the default theme
+            self._default_font = QtWidgets.QApplication.font()
 
-            # --- Configurazione Finestra Frameless per stile XP ---
-            self.setWindowFlags(
-                QtCore.Qt.FramelessWindowHint | QtCore.Qt.WindowSystemMenuHint | QtCore.Qt.WindowMinimizeButtonHint)
-            self.setAttribute(QtCore.Qt.WA_StyledBackground, True)
-
-            # Il widget wrapper contiene l'intera app
+            # The wrapper widget contains the whole app
             self.wrapper = QtWidgets.QWidget()
             self.wrapper.setObjectName("MainWindowWrapper")
             self.setCentralWidget(self.wrapper)
 
-            # Layout principale del wrapper
+            # Main wrapper layout
             wrapper_layout = QtWidgets.QVBoxLayout(self.wrapper)
+            self.wrapper_layout = wrapper_layout
             wrapper_layout.setContentsMargins(0, 0, 0, 0)
             wrapper_layout.setSpacing(0)
 
-            # 1. Barra del Titolo Personalizzata XP
+            # 1. Custom XP title bar
             self.title_bar = CustomTitleBar(self)
             wrapper_layout.addWidget(self.title_bar)
 
-            # 2. Barra dei Menu inserita manualmente sotto il titolo
+            # 2. Menu bar, placed manually below the title bar
             self.custom_menubar = QtWidgets.QMenuBar()
             wrapper_layout.addWidget(self.custom_menubar)
 
-            # 3. Contenitore dell'Applicazione
+            # 3. Application container
             w = QtWidgets.QWidget()
             wrapper_layout.addWidget(w, 1)
             v = QtWidgets.QVBoxLayout(w)
-            v.setContentsMargins(10, 10, 10, 10)
 
             self.intf = SLE4442Interface(log_callback=self.log)
             self.intf.establish()
@@ -1272,9 +1343,11 @@ if HAS_QT:
 
             self.import_btn = QtWidgets.QPushButton("Import .hex")
             self.write_btn = QtWidgets.QPushButton("Write to Card")
+            self.write_btn.setObjectName("WriteButton")
             self.write_btn.setEnabled(False)
 
             self.save_btn = QtWidgets.QPushButton("Save")
+            self.save_btn.setObjectName("SaveButton")
             self.save_btn.setEnabled(False)
 
             top.addWidget(self.read_btn)
@@ -1290,13 +1363,13 @@ if HAS_QT:
             top.addStretch()
             v.addLayout(top)
 
-            # --- Intestazione Memoria e Selezione Colonne (Sempre visibile) ---
+            # --- Memory header and column selector (always visible) ---
             header_lay = QtWidgets.QHBoxLayout()
             mem_label = QtWidgets.QLabel("Main Memory (256 bytes) — click a byte to edit it (unlock required):")
 
             self.col_combo = QtWidgets.QComboBox()
             self.col_combo.addItems(["8 columns", "16 columns", "32 columns"])
-            self.col_combo.setCurrentIndex(1)  # Default 16 colonne
+            self.col_combo.setCurrentIndex(1)  # Default: 16 columns
             self.col_combo.currentIndexChanged.connect(self.rebuild_grid)
 
             header_lay.addWidget(mem_label)
@@ -1305,24 +1378,24 @@ if HAS_QT:
             header_lay.addWidget(self.col_combo)
             v.addLayout(header_lay)
 
-            # --- Griglia Esadecimale gestita con StackedWidget ---
+            # --- Hex grid, managed by a QStackedWidget ---
             self.mem_stack = QtWidgets.QStackedWidget()
 
-            # Pagina 0: Placeholder (Nessun dato caricato)
+            # Page 0: placeholder (no data loaded)
             self.placeholder_lbl = QtWidgets.QLabel("No data loaded.\nClick 'Read All' or 'Import .hex' to view memory.")
             self.placeholder_lbl.setAlignment(QtCore.Qt.AlignCenter)
-            # Stile neutro che va bene sia per XP che per Dark Mode
-            self.placeholder_lbl.setStyleSheet("color: #777; font-size: 14px;")
+            self.placeholder_lbl.setObjectName("MemoryPlaceholder")
             self.mem_stack.addWidget(self.placeholder_lbl)
 
-            # Pagina 1: La griglia vera e propria
+            # Page 1: the actual grid
             self.hex_scroll = QtWidgets.QScrollArea()
+            self.hex_scroll.setObjectName("HexScroll")
             self.hex_scroll.setWidgetResizable(True)
             self.hex_grid_widget, self.byte_cells = self.build_hex_grid(16)
             self.hex_scroll.setWidget(self.hex_grid_widget)
             self.mem_stack.addWidget(self.hex_scroll)
 
-            # Aggiungiamo lo stack al layout principale, partendo dalla pagina vuota (0)
+            # Add the stack to the main layout, starting from the empty page (0)
             v.addWidget(self.mem_stack, 2)
             self.mem_stack.setCurrentIndex(0)
 
@@ -1358,9 +1431,8 @@ if HAS_QT:
             self.log("Application started")
             self.log("⚠️ WARNING: Write operations can permanently modify card data!")
 
-            # Imposta il tema iniziale
-            self.current_theme = "xp"
-            self.apply_theme("default")
+            # Set the initial theme
+            self._configure_theme("default")
 
             # Check for readers at startup
             QtCore.QTimer.singleShot(100, self.check_readers_at_startup)
@@ -1370,6 +1442,7 @@ if HAS_QT:
         # ---------------------------------------------------------------
         def build_hex_grid(self, cols=16):
             container = QtWidgets.QWidget()
+            container.setObjectName("HexGrid")
             grid = QtWidgets.QGridLayout(container)
             grid.setSpacing(2)
 
@@ -1377,7 +1450,7 @@ if HAS_QT:
             for col in range(cols):
                 lbl = QtWidgets.QLabel(f"{col:X}")
                 lbl.setAlignment(QtCore.Qt.AlignCenter)
-                lbl.setStyleSheet("font-weight: bold;")
+                lbl.setObjectName("GridHeader")
                 grid.addWidget(lbl, 0, col + 1)
 
             cells = []
@@ -1387,7 +1460,7 @@ if HAS_QT:
 
             for row in range(rows):
                 addr_lbl = QtWidgets.QLabel(f"{row * cols:02X}")
-                addr_lbl.setStyleSheet("font-weight: bold;")
+                addr_lbl.setObjectName("GridHeader")
                 grid.addWidget(addr_lbl, row + 1, 0)
 
                 for col in range(cols):
@@ -1767,60 +1840,55 @@ if HAS_QT:
             status = "enabled" if self.intf.log_apdus else "disabled"
             self.log(f"APDU logging {status}")
 
-        def _get_apply_xp_style(self):
-            return apply_xp_style
-
         def _configure_theme(self, theme):
             app = QtWidgets.QApplication.instance()
+            xp = theme == "xp"
 
-            if theme == "xp":
-                apply_xp_style = self._get_apply_xp_style()
-                if apply_xp_style is None:
-                    QtWidgets.QMessageBox.warning(
-                        self, "Theme Unavailable",
-                        "Could not load the Windows XP theme"
-                    )
-                    return False
-
-                apply_xp_style(app)
-                self.setAttribute(QtCore.Qt.WA_StyledBackground, True)
-                self.setWindowFlags(
-                    QtCore.Qt.FramelessWindowHint | QtCore.Qt.WindowSystemMenuHint |
-                    QtCore.Qt.WindowMinimizeButtonHint
-                )
-                self.title_bar.show()
-                self.size_grip.show()
-
-                self.write_btn.setStyleSheet("")
-                self.save_btn.setStyleSheet("")
+            if xp:
+                apply_style(app, "windows", XP_COLORS, XP_QSS, QtGui.QFont("Tahoma", 8))
+                flags = (QtCore.Qt.Window | QtCore.Qt.FramelessWindowHint |
+                         QtCore.Qt.WindowSystemMenuHint | QtCore.Qt.WindowMinMaxButtonsHint)
             else:
-                app.setStyleSheet("")
-                app.setStyle(QtWidgets.QStyleFactory.create(self._default_style_name))
+                apply_style(app, "Fusion", DEFAULT_COLORS, DEFAULT_QSS, self._default_font)
+                flags = QtCore.Qt.Window
 
-                self.setAttribute(QtCore.Qt.WA_StyledBackground, False)
-                self.setWindowFlags(QtCore.Qt.Window)
-                self.title_bar.hide()
-                self.size_grip.hide()
+            # Transparency is needed for the rounded corners; it must be set before the
+            # flags, which recreate the native window
+            self.setAttribute(QtCore.Qt.WA_TranslucentBackground, xp)
+            self.setAttribute(QtCore.Qt.WA_NoSystemBackground, xp)
+            self.setWindowFlags(flags)
 
-                self.write_btn.setStyleSheet(
-                    "QPushButton:enabled { background-color: #ff9800; color: white; font-weight: bold; }")
-                self.save_btn.setStyleSheet(
-                    "QPushButton:enabled { background-color: #4CAF50; color: white; font-weight: bold; }")
-
+            self.title_bar.setVisible(xp)
+            self.size_grip.setVisible(xp)
             self.current_theme = theme
-            return True
+            self._update_frame()
+
+        def _update_frame(self):
+            """Adapt the XP border and title bar to the window state."""
+            maximized = self.isMaximized()
+            self.title_bar.btn_maximize.set_kind("restore" if maximized else "maximize")
+            margin = 3 if self.current_theme == "xp" else 0
+            self.wrapper_layout.setContentsMargins(margin, margin, margin, margin)
+            for widget in (self.wrapper, self.title_bar):
+                widget.setProperty("maximized", maximized)
+                widget.style().unpolish(widget)
+                widget.style().polish(widget)
+
+        def changeEvent(self, event):
+            super().changeEvent(event)
+            if event.type() == QtCore.QEvent.WindowStateChange:
+                self._update_frame()
 
         def apply_theme(self, theme):
             was_visible = self.isVisible()
-            ok = self._configure_theme(theme)
+            self._configure_theme(theme)
 
             if was_visible:
                 self.show()
 
-            if ok:
-                label = "Windows XP" if theme == "xp" else "Default (Original)"
-                self.log(f"Theme switched to: {label}")
-                self.set_status(f"Theme: {label}")
+            label = "Windows XP" if theme == "xp" else "Default (Original)"
+            self.log(f"Theme switched to: {label}")
+            self.set_status(f"Theme: {label}")
 
         def on_theme_selected(self, action):
             theme = action.data()
@@ -2611,11 +2679,7 @@ if HAS_QT:
             send_btn = QtWidgets.QPushButton("Send APDU")
             send_btn.setDefault(True)
 
-            if self.current_theme != "xp":
-                send_btn.setStyleSheet(
-                    "QPushButton { background-color: #4CAF50; color: white; "
-                    "font-weight: bold; padding: 5px 15px; }"
-                )
+            send_btn.setObjectName("SendButton")
 
             close_btn = QtWidgets.QPushButton("Close")
 
