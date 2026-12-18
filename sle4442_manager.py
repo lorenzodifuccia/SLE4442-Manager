@@ -907,37 +907,10 @@ Examples:
 
     return parser
 
-# Default theme: fixed dark blue-grey palette, identical on every desktop
-DEFAULT_COLORS = {
-    "Window": "#23252E", "WindowText": "#FFFFFF",
-    "Base": "#272A34", "AlternateBase": "#2D313B", "Text": "#D5D7DC",
-    "Button": "#262A33", "ButtonText": "#FFFFFF", "BrightText": "#FFFFFF",
-    "ToolTipBase": "#2D313B", "ToolTipText": "#FFFFFF",
-    "Highlight": "#2777FF", "HighlightedText": "#FFFFFF",
-    "Link": "#5C9DFF", "PlaceholderText": "#7C818E",
-}
-
+# Default theme: native system look, only the action buttons are colored
 DEFAULT_QSS = """
-#HexScroll, #MemoryPlaceholder {
-    background-color: #272A34;
-    border: 1px solid #1B1D23;
-    border-radius: 4px;
-}
-#HexGrid { background-color: #272A34; }
-#MemoryPlaceholder { color: #7C818E; font-size: 14px; }
-
-#GridHeader { color: #7FA8E8; font-weight: bold; }
-
-#ByteCell {
-    background-color: #2D313B;
-    color: #E4E6EA;
-    border: 1px solid #3A3F4C;
-    border-radius: 3px;
-    padding: 2px 0px;
-}
-#ByteCell:hover { border-color: #5C9DFF; }
-#ByteCell:focus { border-color: #2777FF; background-color: #323848; }
-
+#MemoryPlaceholder { color: gray; font-size: 14px; }
+#GridHeader { font-weight: bold; }
 #WriteButton:enabled { background-color: #ff9800; color: white; font-weight: bold; }
 #SaveButton:enabled { background-color: #4CAF50; color: white; font-weight: bold; }
 #SendButton { background-color: #4CAF50; color: white; font-weight: bold; padding: 5px 15px; }
@@ -1110,11 +1083,11 @@ def build_palette(colors):
     return palette
 
 
-def apply_style(app, style_name, colors, qss, font):
+def apply_style(app, style_name, palette, qss, font):
     """Apply style, palette, font and stylesheet to the whole application."""
     app.setStyleSheet("")
     app.setStyle(style_name)
-    app.setPalette(build_palette(colors))
+    app.setPalette(palette)
     app.setFont(font)
     app.setStyleSheet(qss)
 
@@ -1294,8 +1267,10 @@ if HAS_QT:
             self.setWindowIcon(create_app_icon())
             self.resize(1000, 800)
 
-            # System font, restored when switching back to the default theme
+            # System look, restored when switching back to the default theme
             self._default_font = QtWidgets.QApplication.font()
+            self._default_palette = QtWidgets.QApplication.palette()
+            self._default_style_name = QtWidgets.QApplication.style().objectName()
 
             # The wrapper widget contains the whole app
             self.wrapper = QtWidgets.QWidget()
@@ -1324,6 +1299,7 @@ if HAS_QT:
             self.intf = SLE4442Interface(log_callback=self.log)
             self.intf.establish()
             self.current_reader = None
+            self.current_theme = None
             self.loaded_data = None
 
             self.original_data = None
@@ -1845,11 +1821,16 @@ if HAS_QT:
             xp = theme == "xp"
 
             if xp:
-                apply_style(app, "windows", XP_COLORS, XP_QSS, QtGui.QFont("Tahoma", 8))
+                apply_style(app, "windows", build_palette(XP_COLORS), XP_QSS, QtGui.QFont("Tahoma", 8))
                 flags = (QtCore.Qt.Window | QtCore.Qt.FramelessWindowHint |
                          QtCore.Qt.WindowSystemMenuHint | QtCore.Qt.WindowMinMaxButtonsHint)
             else:
-                apply_style(app, "Fusion", DEFAULT_COLORS, DEFAULT_QSS, self._default_font)
+                if self.current_theme is None:
+                    # First launch: the native style is already active
+                    app.setStyleSheet(DEFAULT_QSS)
+                else:
+                    apply_style(app, self._default_style_name, self._default_palette,
+                                DEFAULT_QSS, self._default_font)
                 flags = QtCore.Qt.Window
 
             # Transparency is needed for the rounded corners; it must be set before the
